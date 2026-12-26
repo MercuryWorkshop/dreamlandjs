@@ -22,8 +22,10 @@ export class Node {
 	childNodes: Node[] = [];
 
 	appendChild(node: Node) {
-		node.parent = this;
-		if (!this.childNodes.includes(node)) this.childNodes.push(node);
+		if (node.parent !== this) {
+			node.parent = this;
+			this.childNodes.push(node);
+		}
 		return node;
 	}
 	append(node: Node) {
@@ -31,8 +33,10 @@ export class Node {
 	}
 
 	removeChild(node: Node) {
+		const idx = this.childNodes.indexOf(node);
+		if (idx < 0) return;
 		node.parent = undefined;
-		this.childNodes = this.childNodes.filter((x) => x !== node);
+		this.childNodes.splice(idx, 1);
 	}
 
 	replaceChild(el: Node, node: Node) {

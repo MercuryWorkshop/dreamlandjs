@@ -57,15 +57,18 @@ export let hydrate = async (
 
 	let rootIdx = +ssr.getAttribute(SSR_ID)!;
 	let idx = -1;
-	let getInternal = (idx: number) => {
-		let selector = `[${SSR_ID}="${idx}"]`;
-		let ret =
-			rootIdx == idx
-				? ssr
-				: ssr.querySelector<HTMLElement>(selector) ||
-					head.querySelector<HTMLElement>(selector);
-		return ret;
-	};
+
+	// Build the lookup once. Calling querySelector with a different attribute
+	// value for every SSR node makes hydration quadratic in the size of the
+	// rendered tree. The map also includes styles in <head>, which are part of
+	// the same SSR index space.
+	let internals = new Map<number, HTMLElement>();
+	internals.set(rootIdx, ssr);
+	for (const scope of [ssr, head])
+		for (const el of scope.querySelectorAll<HTMLElement>(`[${SSR_ID}]`))
+			internals.set(+el.getAttribute(SSR_ID)!, el);
+
+	let getInternal = (idx: number) => internals.get(idx);
 	let adopted = (x: HTMLElement) => x.hasAttribute(SSR_ID);
 
 	for (let [parent, offset, len] of data.t) {
@@ -164,9 +167,15 @@ export let hydrate = async (
 		},
 		(init, style) => style.getAttribute(SSR_DATA) || old[4](init, style),
 		adopted,
-		(stage, _cx, res) => {
-			if (stage <= DomLifecycleState.Init) inits.push(res);
-			else mounts.push(res);
+		(stage, _cx, res, prev) => {
+			if (stage <= DomLifecycleState.Init) {
+				inits.push(res);
+				return;
+			}
+			// res is the mount callback we were asked to run; keep it for after
+			// hydration so it can't touch the DOM while indices are being matched
+			mounts.push(() => (prev instanceof Promise ? prev.then(res) : res()));
+			return true;
 		},
 		(_init, state, cx) => {
 			if (cx) {
@@ -186,7 +195,12 @@ export let hydrate = async (
 	}
 	setDomImpl(_old);
 
-	await Promise.all(mounts);
+	await Promise.all(mounts.map((run) => run()));
+
+	// The markers are only needed while matching the server tree. Leaving one
+	// on every hydrated element needlessly keeps the DOM larger and exposes
+	// implementation details to later DOM queries.
+	for (const el of internals.values()) el.removeAttribute(SSR_ID);
 
 	return root;
 };

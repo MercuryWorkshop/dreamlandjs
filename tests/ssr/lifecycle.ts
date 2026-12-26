@@ -6,6 +6,7 @@ import {
 	serverRender,
 	mountDocument,
 	hydrateIn,
+	norm,
 } from "./harness.ts";
 
 // cx.init runs on both sides, cx.mount only in the browser. Anything init does
@@ -44,6 +45,34 @@ ssrTest("mount runs once on the client, after hydration", async () => {
 	check("mount saw the adopted root").assertEq(
 		rootAtMount,
 		r.win.document.body.firstElementChild
+	);
+});
+
+ssrTest("jsx created in mount does not consume server ids", async () => {
+	let Late = function (this: any) {
+		this.cx.mount = () => {
+			this.root.append(jsx("span", { children: "late" }));
+		};
+		return jsx("p", { children: "first" });
+	};
+	let App = function () {
+		return jsx("main", {
+			children: [jsx(Late, {}), jsx("footer", { children: "last" })],
+		});
+	};
+
+	let r = await roundTrip(App);
+	check("mount output present").assertEq(
+		r.win.document.querySelector("p span")?.textContent,
+		"late"
+	);
+	check("sibling survived").assertEq(
+		r.win.document.querySelector("footer")?.textContent,
+		"last"
+	);
+	check("client matches server plus mount").assertEq(
+		norm(r.client),
+		"<main><p>first<span>late</span></p><footer>last</footer></main>"
 	);
 });
 

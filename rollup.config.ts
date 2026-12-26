@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import type { RollupOptions, WarningHandlerWithDefault } from "rollup";
 
 import strip from "@rollup/plugin-strip";
@@ -202,7 +203,7 @@ const cfg = ({
 			? (id: string) =>
 					id !== input &&
 					!id.startsWith(".") &&
-					!id.startsWith("/") &&
+					!path.isAbsolute(id) &&
 					!id.startsWith("\0") &&
 					!bundledSet.has(id)
 			: ["dreamland/core", "dreamland/ssr/server", ...(extraExternal || [])];
