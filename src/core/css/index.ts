@@ -48,7 +48,7 @@ export interface CssInit {
 	// @internal
 	_get(
 		DOCUMENT: DomImpl[0],
-		hydrating: DomImpl[5],
+		isAdopted: DomImpl[5],
 		genCssUid: DomImpl[4],
 		init: Component<any, any>
 	): string;
@@ -88,7 +88,7 @@ export let css = /*@__NO_SIDE_EFFECTS__*/ <T extends ComponentFn<any, any>>(
 ): CssInit => {
 	return {
 		_map: WEAKMAP(),
-		_get(DOCUMENT, hydrating, genCssUid, init) {
+		_get(DOCUMENT, isAdopted, genCssUid, init) {
 			let style: DomStyleElement = DOCUMENT[CREATE_ELEMENT]("style");
 			let _id = this._map.get(DOCUMENT.head);
 			if (_id) return _id;
@@ -98,7 +98,7 @@ export let css = /*@__NO_SIDE_EFFECTS__*/ <T extends ComponentFn<any, any>>(
 				typeof f == "function" ? [[i, f] as CssVarMap[number]] : []
 			);
 
-			if (!hydrating?.(style)) {
+			if (!isAdopted?.(style)) {
 				let _css = this._css;
 
 				dev: {
@@ -119,9 +119,9 @@ export let css = /*@__NO_SIDE_EFFECTS__*/ <T extends ComponentFn<any, any>>(
 							""
 						)
 						.replaceAll(GLOBAL, GLOBAL_WHERE_TRANSFORMATION);
-					rewriteRules(style.sheet.cssRules);
+					rewriteRules(style.sheet!.cssRules);
 					this._css = _css = Array.from(
-						style.sheet.cssRules,
+						style.sheet!.cssRules,
 						(x) => x.cssText
 					).join("\n");
 				}

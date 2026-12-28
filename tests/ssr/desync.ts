@@ -8,59 +8,56 @@ import {
 	norm,
 } from "./harness.ts";
 
-// Hydration walks a single global counter and looks each id up by attribute, so
-// one extra or missing node on the client shifts every lookup after it. These
-// tests pin down how far the damage is allowed to spread.
+// Hydration counts elements per component and looks each key up by attribute, so
+// one extra or missing node on the client shifts every later lookup in the same
+// component. These tests pin down how far the damage is allowed to spread.
 
-ssrTest(
-	"KNOWN BUG: an extra client element does not destroy its siblings",
-	async () => {
-		let client = false;
-		let Middle = function () {
-			return jsx("div", {
-				class: "mid",
-				children: [
-					client ? jsx("i", { children: "extra" }) : null,
-					jsx("span", { children: "inner" }),
-				],
-			});
-		};
-		let App = function () {
-			return jsx("main", {
-				children: [
-					jsx("h1", { children: "title" }),
-					jsx(Middle, {}),
-					jsx("p", { id: "tail", children: "tail-text" }),
-					jsx("footer", { children: "foot" }),
-				],
-			});
-		};
+ssrTest("an extra client element does not destroy its siblings", async () => {
+	let client = false;
+	let Middle = function () {
+		return jsx("div", {
+			class: "mid",
+			children: [
+				client ? jsx("i", { children: "extra" }) : null,
+				jsx("span", { children: "inner" }),
+			],
+		});
+	};
+	let App = function () {
+		return jsx("main", {
+			children: [
+				jsx("h1", { children: "title" }),
+				jsx(Middle, {}),
+				jsx("p", { id: "tail", children: "tail-text" }),
+				jsx("footer", { children: "foot" }),
+			],
+		});
+	};
 
-		let r = await serverRender(App);
-		let win = mountDocument(r);
-		client = true;
-		await hydrateIn(win, App);
+	let r = await serverRender(App);
+	let win = mountDocument(r);
+	client = true;
+	await hydrateIn(win, App);
 
-		let doc = win.document;
-		// the divergence is inside Middle; nothing outside it should notice
-		check("heading survived").assertEq(
-			doc.querySelector("h1")?.textContent,
-			"title"
-		);
-		check("tail survived").assertEq(
-			doc.querySelector("#tail")?.textContent,
-			"tail-text"
-		);
-		check("footer survived").assertEq(
-			doc.querySelector("footer")?.textContent,
-			"foot"
-		);
-		check("no duplicated footer").assertEq(
-			doc.querySelectorAll("footer").length,
-			1
-		);
-	}
-);
+	let doc = win.document;
+	// the divergence is inside Middle; nothing outside it should notice
+	check("heading survived").assertEq(
+		doc.querySelector("h1")?.textContent,
+		"title"
+	);
+	check("tail survived").assertEq(
+		doc.querySelector("#tail")?.textContent,
+		"tail-text"
+	);
+	check("footer survived").assertEq(
+		doc.querySelector("footer")?.textContent,
+		"foot"
+	);
+	check("no duplicated footer").assertEq(
+		doc.querySelectorAll("footer").length,
+		1
+	);
+});
 
 ssrTest(
 	"KNOWN BUG: a missing client element does not destroy its siblings",
@@ -163,32 +160,29 @@ ssrTest("identical trees leave the counter aligned", async () => {
 	);
 });
 
-ssrTest(
-	"KNOWN BUG: a client-only component does not shift its siblings",
-	async () => {
-		// component instantiation order is what any per-component payload key would
-		// be counted against, so an extra component is the coarsest divergence there is
-		let client = false;
-		let Extra = function () {
-			return jsx("em", { children: "extra" });
-		};
-		let Tail = function () {
-			return jsx("footer", { id: "tail", children: "foot" });
-		};
-		let App = function () {
-			return jsx("main", {
-				children: [client ? jsx(Extra, {}) : null, jsx(Tail, {})],
-			});
-		};
+ssrTest("a client-only component does not shift its siblings", async () => {
+	// component instantiation order is what any per-component payload key would
+	// be counted against, so an extra component is the coarsest divergence there is
+	let client = false;
+	let Extra = function () {
+		return jsx("em", { children: "extra" });
+	};
+	let Tail = function () {
+		return jsx("footer", { id: "tail", children: "foot" });
+	};
+	let App = function () {
+		return jsx("main", {
+			children: [client ? jsx(Extra, {}) : null, jsx(Tail, {})],
+		});
+	};
 
-		let r = await serverRender(App);
-		let win = mountDocument(r);
-		client = true;
-		await hydrateIn(win, App);
+	let r = await serverRender(App);
+	let win = mountDocument(r);
+	client = true;
+	await hydrateIn(win, App);
 
-		check("tail survived").assertEq(
-			win.document.querySelector("#tail")?.textContent,
-			"foot"
-		);
-	}
-);
+	check("tail survived").assertEq(
+		win.document.querySelector("#tail")?.textContent,
+		"foot"
+	);
+});

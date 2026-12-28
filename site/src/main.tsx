@@ -115,7 +115,7 @@ function App(this: FC<{ url?: string }, { el: ComponentInstance<any> }>) {
 	return (
 		<>
 			<div id="app">
-				<Router initial={this.url ? [this.url, "http://127.0.0.1:5173"] : []}>
+				<Router location={this.url ? [this.url, "http://127.0.0.1:5173"] : []}>
 					<Route layout={FancyLoader}>
 						<Route
 							show={() => import("./pages/main").then((r) => <r.default />)}

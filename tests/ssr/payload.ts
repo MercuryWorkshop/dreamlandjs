@@ -17,9 +17,7 @@ let HOSTILE = `</script><img src=x onerror=alert(1)>`;
 
 ssrTest("state cannot break out of the data script", async () => {
 	let App = function (this: any) {
-		this.cx.load = () => {
-			this.evil = HOSTILE;
-		};
+		this.cx.load = async () => ({ evil: HOSTILE });
 		return jsx("main", {});
 	};
 
@@ -27,21 +25,31 @@ ssrTest("state cannot break out of the data script", async () => {
 	// without this the test passes for the wrong reason if the value never gets
 	// serialized at all
 	check("the value really is in the payload").assertEq(
-		JSON.stringify(r.payload.v).includes("onerror"),
+		JSON.stringify(r.payload.p).includes("onerror"),
 		true
 	);
 	// exactly one </script -- the tag that closes the payload itself
 	let closers = r.head.split("</script").length - 1;
 	check("no early script close").assertEq(closers, 1);
-	check("no raw img tag in markup").assertEq(r.head.includes("<img"), false);
+	// the raw text may well contain "<img", which is inert inside a script. what
+	// matters is what the parser makes of it
+	let doc = mountDocument(r).document;
+	check("nothing escaped into the document").assertEq(
+		doc.querySelectorAll("img").length,
+		0
+	);
+	check("the script holds the whole payload").assertDeepEq(
+		JSON.parse(doc.querySelector("[dlssr-d]")!.textContent!),
+		r.payload
+	);
 });
 
 ssrTest("hostile state still hydrates to the original string", async () => {
 	let side = "server";
 	let App = function (this: any) {
-		this.cx.load = () => {
-			this.evil = side === "server" ? HOSTILE : "";
-		};
+		this.cx.load = async () => ({
+			evil: side === "server" ? HOSTILE : "",
+		});
 		return jsx("main", {});
 	};
 
@@ -64,9 +72,9 @@ ssrTest("quotes, newlines and astral characters survive", async () => {
 		`"double" 'single' &amp; <b> \n\t \u2028 \u2029 \u00a0 \u{1F600} \\ back`;
 	let side = "server";
 	let App = function (this: any) {
-		this.cx.load = () => {
-			this.text = side === "server" ? tricky : "";
-		};
+		this.cx.load = async () => ({
+			text: side === "server" ? tricky : "",
+		});
 		return jsx("main", {});
 	};
 
@@ -95,31 +103,46 @@ ssrTest("text content is escaped in markup, not injected", async () => {
 	);
 });
 
-ssrTest("text and comment entries point at their real parent", async () => {
+ssrTest("text and comment entries point at real nodes", async () => {
+	let Child = function () {
+		return jsx("p", { children: ["one", "two", jsx("i", {}), null] });
+	};
 	let App = function () {
 		return jsx("main", {
-			children: [jsx("p", { children: "a" }), jsx("p", { children: "b" })],
+			children: [jsx("p", { children: "a" }), null, jsx(Child, {})],
 		});
 	};
 
-	let r = await roundTrip(App);
-	let byId = new Map<number, any>();
-	for (let el of [
-		r.win.document.body.firstElementChild,
-		...r.win.document.body.querySelectorAll("[dlssri]"),
-	])
-		byId.set(+el.getAttribute("dlssri")!, el);
+	// indexes are into what the parser produced, so look before hydration re-splits
+	let r = await serverRender(App);
+	let win = mountDocument(r);
 
 	let bad: string[] = [];
-	for (let [id, entry] of Object.entries(r.payload.n)) {
-		// [parent, childIndex] entries are the text/comment ones; component state
-		// entries are arrays of [keyIndex, value] pairs
-		if (!Array.isArray(entry) || typeof entry[0] !== "number") continue;
-		let parent = byId.get(entry[0]);
-		if (!parent) bad.push(`${id}: parent ${entry[0]} not in the document`);
-		else if (!parent.childNodes[entry[1]])
-			bad.push(`${id}: parent ${entry[0]} has no child at ${entry[1]}`);
-	}
+	let verify = (
+		map: Record<string, [number, ...any[]][]>,
+		nodeType: number
+	) => {
+		for (let [key, entries] of Object.entries(map)) {
+			let parent: any = win.document.querySelector(`[dlssri="${key}"]`);
+			if (!parent) bad.push(`${key} not in the document`);
+			for (let [idx] of entries) {
+				let type = parent?.childNodes[idx]?.nodeType;
+				if (type !== nodeType)
+					bad.push(`${key}[${idx}]: type ${type}, expected ${nodeType}`);
+			}
+		}
+	};
+	verify(r.payload.t, 3);
+	verify(r.payload.c, 8);
+
+	check("both text parents have entries").assertEq(
+		Object.keys(r.payload.t).length,
+		2
+	);
+	check("both comment parents have entries").assertEq(
+		Object.keys(r.payload.c).length,
+		2
+	);
 	check("every entry resolves").assertEq(bad.join("; ") || "ok", "ok");
 });
 
@@ -143,7 +166,7 @@ ssrTest(
 	"entries are emitted only where there is something to carry",
 	async () => {
 		// text/comment nodes need one to be locatable, and a component needs one only
-		// if its load actually wrote something. a tree of plain elements under a
+		// if its load actually returned something. a tree of plain elements under a
 		// component that never loads should cost nothing beyond its dlssri attributes
 		let App = function () {
 			return jsx("main", {
@@ -154,15 +177,14 @@ ssrTest(
 		};
 
 		let r = await serverRender(App);
-		check("nothing to carry, nothing emitted").assertEq(
-			Object.keys(r.payload.n).length,
-			0
+		let { d, o, t, c } = r.payload;
+		check("nothing to carry, nothing emitted").assertDeepEq(
+			{ d, o, t, c },
+			{ d: {}, o: [], t: {}, c: {} }
 		);
 
 		let Loading = function (this: any) {
-			this.cx.load = () => {
-				this.v = 1;
-			};
+			this.cx.load = async () => ({ v: 1 });
 			return jsx("main", {
 				children: jsx("div", { children: jsx("span", {}) }),
 			});
@@ -172,6 +194,10 @@ ssrTest(
 		check("one entry for the component that loaded").assertEq(
 			Object.keys(r2.payload.d).length,
 			1
+		);
+		check("and it is the only thing to replay").assertDeepEq(
+			r2.payload.o,
+			Object.keys(r2.payload.d)
 		);
 	}
 );

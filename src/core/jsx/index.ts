@@ -1,8 +1,6 @@
 import {
 	getDom,
 	CREATE_ELEMENT,
-	DomLifecycleState,
-	DomLifecycleCallback,
 	DomComponentState,
 	DomNode,
 	DomElement,
@@ -33,23 +31,6 @@ let setStyle = (
 		if (v === undefined) style.removeProperty(k);
 		else style.setProperty(k, v);
 	});
-
-let runLifecycle = (
-	lifecycle: DomLifecycleCallback,
-	stage: DomLifecycleState,
-	cx: ComponentContext<any>,
-	cb?: () => Pointer<any> | any,
-	prev?: Pointer<any> | any
-): Pointer<any> | any => {
-	let ret;
-	if (!cb) return prev;
-	ret =
-		prev && prev instanceof Promise
-			? prev.then(() => withCx(cx, cb))
-			: withCx(cx, cb);
-	lifecycle(stage, cx, ret);
-	return ret;
-};
 
 function _jsx<T extends Component<any, any>>(
 	init: T,
@@ -86,8 +67,6 @@ function _jsx(
 		let _state: any = { children };
 		let state = createState(_state) as Stateful<any>;
 
-		let lifeTmp: any;
-
 		let style = init.style;
 		let cssId = style?._get(DOCUMENT, isAdopted, genCssUid, init);
 		let cx = {
@@ -108,7 +87,13 @@ function _jsx(
 			}
 		}
 
-		componentCb?.(DomComponentState.BeforeComponentInit, init, state, cx);
+		componentCb?.(
+			DomComponentState.BeforeComponentInit,
+			init,
+			state,
+			cx,
+			currentComponentCx
+		);
 
 		_state.cx = cx;
 		el = withCx(cx, init, state, state) as DomElement;
@@ -136,25 +121,32 @@ function _jsx(
 			}
 		}
 
-		componentCb?.(DomComponentState.AfterComponentInit, init, state, cx);
-
-		lifeTmp = runLifecycle(lifecycle, DomLifecycleState.Load, cx, cx.load);
-		lifeTmp = runLifecycle(
-			lifecycle,
-			DomLifecycleState.Init,
+		componentCb?.(
+			DomComponentState.AfterComponentInit,
+			init,
+			state,
 			cx,
-			cx.init,
-			lifeTmp
+			currentComponentCx
 		);
-		runLifecycle(lifecycle, DomLifecycleState.Mount, cx, cx.mount, lifeTmp);
+
+		let loaded =
+			cx.load &&
+			withCx(cx, cx.load).then((values) => {
+				withCx(cx, () => Object.assign(state, values));
+			});
+		let ready = lifecycle?.(cx, loaded) || loaded;
+
+		if (cx.mount) {
+			let run = () => withCx(cx, cx.mount!);
+			if (ready) ready.then(run);
+			else run();
+		}
 	} else {
 		// <svg> elemnts need to be created with createElementNS specifically
 		// we know it's an svg element if it has the xmlns attribute
 		let xmlns = props?.xmlns;
 		let lastCssIdent = currentComponentCx?.id;
 		let setAttr = (param: string, val: any) => {
-			if (getDom()[5](el)) return;
-
 			if (val === undefined || val === false) el.removeAttribute(param);
 			else el.setAttribute(param, val);
 		};
@@ -221,7 +213,7 @@ function _jsx(
 				});
 			} else if (attr.startsWith("attr:")) {
 				maybeListen(val, el, (val: boolean) => {
-					if (!getDom()[5](el)) (el as any)[attr.slice(5)] = val;
+					(el as any)[attr.slice(5)] = val;
 				});
 			} else if (
 				attr == "style" &&
@@ -244,8 +236,11 @@ function _jsx(
 		// this is annoying and expensive bundle size wise, so it's easier to just force a reparse
 		// NOTE: bindings on children of svgs will be lost, and conditionals inside svgs will break
 		// this is fine, no one does that anyway
-		// eslint-disable-next-line no-self-assign
-		if (xmlns) el.innerHTML = el.innerHTML;
+		//
+		// disabled on the server and while hydrating (skipSvgReparse DomImpl[8]) since those cases already have it correct or will have it correct
+		if (xmlns && !getDom()[8]?.(el))
+			// eslint-disable-next-line no-self-assign
+			el.innerHTML = el.innerHTML;
 	}
 
 	return el as HTMLElement;

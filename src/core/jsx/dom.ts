@@ -72,7 +72,7 @@ export interface DomCommentNode extends DomNode {
 }
 
 export interface DomStyleElement extends DomElement {
-	sheet: DomStyleSheet;
+	sheet: DomStyleSheet | null;
 }
 export interface DomStyleSheet {
 	cssRules: DomCSSRuleList;
@@ -102,29 +102,33 @@ export type DomComponentCallback = <T extends Component<any, any>>(
 	stage: DomComponentState,
 	init: T,
 	state: ComponentState<T>,
-	cx: ComponentContext<T>
+	cx: ComponentContext<T>,
+	parentCx?: ComponentContext<T>
 ) => void;
 
-export const enum DomLifecycleState {
-	Load = 1,
-	Init = 2,
-	Mount = 3,
-}
 export type DomLifecycleCallback = <T extends Component<any, any>>(
-	stage: DomLifecycleState,
 	cx: ComponentContext<T>,
-	result: any | Promise<any>
-) => void;
+	loaded?: Promise<void>
+) => Promise<void> | void;
 
 export type DomImpl = [
 	document: DomDocument,
 	Node: DomNodeClass,
-	new_Text: (text?: string | number) => DomTextNode,
-	new_Comment: (text?: string | number) => DomCommentNode,
+	new_Text: (
+		text: string | number | undefined,
+		parent: DomElement,
+		cx?: ComponentContext<any>
+	) => DomTextNode,
+	new_Comment: (
+		text: string | number | undefined,
+		parent: DomElement,
+		cx?: ComponentContext<any>
+	) => DomCommentNode,
 	gencssuid: DomCssUidGenerator,
 	isAdopted: DomIsAdopted,
-	lifecycle: DomLifecycleCallback,
+	lifecycle?: DomLifecycleCallback,
 	component?: DomComponentCallback,
+	skipSvgReparse?: (el: DomElement) => boolean,
 ];
 
 let defaultDom: DomImpl = [
@@ -135,7 +139,6 @@ let defaultDom: DomImpl = [
 	// js-valid but selector-invalid chars can make it into init.name
 	(init) => init.name.replaceAll(/[^\w-]/g, "_") + "-" + genuid(),
 	() => false,
-	() => {},
 ];
 export let getDom: () => DomImpl = () => defaultDom;
 

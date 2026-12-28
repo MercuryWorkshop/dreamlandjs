@@ -1,196 +1,220 @@
 import {
+	ComponentContext,
 	DomComponentState,
-	DomDocument,
-	DomImpl,
+	DomElement,
 	domImpl,
-	DomIsAdopted,
-	DomLifecycleState,
-	jsx,
+	DomImpl,
+	DomStyleElement,
+	mapAsyncHook,
 	setDomImpl,
+	setMapAsyncHook,
 } from "dreamland/core";
-import { SSR_DATA, SSR_ID } from "../common/consts";
-import { SsrData } from "../common/types";
-import { getStateApplier, SerializedState } from "../common/serialize";
+import {
+	SSR_DATA,
+	SSR_ID,
+	SsrComponentKey,
+	SsrData,
+	SsrElementKey,
+	SsrMapAsyncKey,
+} from "../common/definitions";
+import { getValueDecoder } from "../common/serialize";
 
-// single function for all hydration mismatch warnings, easy to breakpoint
-let mismatch: (msg: string) => void;
-let isPruned: (idx: number) => boolean;
-dev: {
-	mismatch = (msg) => {
-		console.warn("[dreamland.js] Hydration mismatch: " + msg);
-	};
-	isPruned = () => false;
+let CREATE_ELEMENT = "createElement" as const;
+let DLSSR_SELECTOR = `[${SSR_ID}]`;
+
+interface ComponentData {
+	_key: SsrComponentKey;
+	_componentCount: number;
+	_elementCount: number;
+	_mapAsyncCount: number;
+}
+
+interface ElementData {
+	_texts: Map<number, Text>;
+	_comments: Map<number, Comment>;
+	_textCounter: number;
+	_commentCounter: number;
 }
 
 export let hydrate = async (
 	component: () => any,
-	ssr: HTMLElement,
-	head: HTMLElement,
-	dataEl: HTMLElement
+	ssrRoot: HTMLElement,
+	documentHead: HTMLElement,
+	ssrDataEl: HTMLElement
 ) => {
 	dev: {
-		if (dataEl.getAttribute(SSR_DATA) !== ":3") throw "invalid ssr root";
+		if (ssrDataEl.getAttribute(SSR_DATA) !== ":3") throw "invalid ssr data";
+		if (!ssrRoot.getAttribute(SSR_ID)) throw "invalid ssr root";
 	}
-	// decode entities
-	let textarea = jsx("textarea", {}) as HTMLTextAreaElement;
-	textarea.innerHTML = dataEl.innerText;
-	let data: SsrData = JSON.parse(textarea.value);
+	let ssrData: SsrData = JSON.parse(ssrDataEl.textContent);
+	let deserialize = getValueDecoder(ssrData.k, ssrData.p, ssrData.r);
 
-	dev: {
-		if (data.p) {
-			let ranges = data.p;
-			isPruned = (idx) => {
-				let lo = 0,
-					hi = ranges.length - 1;
-				while (lo <= hi) {
-					let mid = (lo + hi) >> 1;
-					let r = ranges[mid];
-					let start = typeof r === "number" ? r : r[0];
-					let end = typeof r === "number" ? r : r[1];
-					if (idx < start) hi = mid - 1;
-					else if (idx > end) lo = mid + 1;
-					else return true;
-				}
-				return false;
-			};
-		}
-	}
+	let ids = new Map(
+		[
+			...ssrRoot.querySelectorAll(DLSSR_SELECTOR),
+			...documentHead.querySelectorAll(DLSSR_SELECTOR),
+			ssrRoot,
+		].map((_el) => [_el.getAttribute(SSR_ID) as SsrElementKey, _el])
+	);
+	let elData: Map<Element, ElementData> = new Map();
+	let adopted = (el: DomElement) => !!el.getAttribute(SSR_ID);
 
-	let applyState = getStateApplier(data.k, data.v, data.r);
+	let loadData = new Map(Object.entries(ssrData.d));
 
-	let rootIdx = +ssr.getAttribute(SSR_ID)!;
-	let idx = -1;
-	let componentIdx = 0;
-	let getInternal = (idx: number) => {
-		let selector = `[${SSR_ID}="${idx}"]`;
-		let ret =
-			rootIdx == idx
-				? ssr
-				: ssr.querySelector<HTMLElement>(selector) ||
-					head.querySelector<HTMLElement>(selector);
-		return ret;
+	let rootCxData = {
+		_key: "" as SsrComponentKey,
+		_componentCount: 0,
+		_elementCount: 0,
+		_mapAsyncCount: 0,
+	} satisfies ComponentData;
+	let cxMap: Map<ComponentContext<any>, ComponentData> = new Map();
+	let getCx = (cx?: ComponentContext<any>): ComponentData => {
+		return (cx && cxMap.get(cx)) || rootCxData;
 	};
-	let adopted: DomIsAdopted = (x) => x.hasAttribute(SSR_ID);
 
-	for (let [parent, offset, len] of data.t) {
-		let text = getInternal(parent)!.childNodes[offset] as Text;
-		if (text.length !== len) text.splitText(len);
-	}
+	let hydratedCb: () => void,
+		hydratedPromise = new Promise<void>((r) => (hydratedCb = r));
 
-	// child offsets were recorded against the server's finished tree, but
-	// hydration mutates as it walks -- a pruned placeholder gets inserted into an
-	// already-adopted parent, shifting every sibling after it -- so resolve them
-	// all now, while the dom still matches what the server sent
-	let relative: Record<number, Node | undefined> = {};
-	for (let id in data.n) {
-		// text/comment is [parent, offset]; state is an array of arrays
-		let info = data.n[id as any as number] as [number, number];
-		if (typeof info[0] == "number")
-			relative[id as any as number] = getInternal(info[0])?.childNodes?.[
-				info[1]
-			];
-	}
-	let getRelative = () => relative[++idx];
+	let promises: (Promise<any> | any)[] = [];
+	let pending = new Map<
+		SsrComponentKey | SsrMapAsyncKey,
+		() => Promise<void>
+	>();
+	let hold = <T>(key: SsrComponentKey | SsrMapAsyncKey, result: Promise<T>) => {
+		result.catch(() => {});
+		return new Promise<T>((res, rej) =>
+			pending.set(key, () => result.then(res, rej))
+		);
+	};
+	let replay = async (key: SsrComponentKey | SsrMapAsyncKey) => {
+		let release = pending.get(key);
+		pending.delete(key);
+		await release?.();
+	};
 
 	let _old = domImpl,
 		old = _old();
-	let inits: (Promise<any> | any)[] = [];
-	let mounts: typeof inits = [];
-	let vdom = [
+
+	function createEl(
+		type: "style",
+		xmlns?: string,
+		cx?: ComponentContext<any>
+	): DomStyleElement;
+	function createEl(
+		type: string,
+		xmlns?: string,
+		cx?: ComponentContext<any>
+	): DomElement;
+	function createEl(
+		type: string,
+		xmlns?: string,
+		cx?: ComponentContext<any>
+	): DomElement {
+		let data = getCx(cx);
+		let key = `${data._key}:${data._elementCount++}` as SsrElementKey;
+		let el: Element | undefined;
+		if (!(el = ids.get(key))) {
+			return old[0][xmlns ? (`${CREATE_ELEMENT}NS` as const) : CREATE_ELEMENT](
+				type,
+				xmlns!,
+				cx
+			);
+		}
+
+		let children = [...el.childNodes];
+		let textData = ssrData.t[key],
+			commentData = ssrData.c[key];
+		let texts = new Map(),
+			comments = new Map();
+		if (textData) {
+			for (let [idx, ...splits] of textData) {
+				let text: Text = children[idx] as Text;
+				for (let [counter, len] of splits) {
+					if (!len) continue; // recreate empty text node later
+					texts.set(counter, text);
+					if (text.data.length !== len) text = text.splitText(len);
+				}
+			}
+		}
+		if (commentData) {
+			for (let [parsedIndex, counter] of commentData) {
+				comments.set(counter, children[parsedIndex] as Comment);
+			}
+		}
+
+		elData.set(el, {
+			_texts: texts,
+			_comments: comments,
+			_textCounter: 0,
+			_commentCounter: 0,
+		});
+
+		return el as HTMLElement;
+	}
+	let vdom: DomImpl = [
 		{
-			createElement: ((name) => {
-				let el = getInternal(++idx);
-				dev: {
-					if (el && el.tagName.toLowerCase() !== name.toLowerCase())
-						mismatch(
-							`expected <${name}> but server rendered <${el.tagName.toLowerCase()}> (${SSR_ID}=${idx})`
-						);
-					if (!el && !isPruned(idx))
-						mismatch(
-							`could not find server-rendered element for <${name}> (${SSR_ID}=${idx})`
-						);
-				}
-				return el || old[0].createElement(name);
-			}) as DomDocument["createElement"],
-			createElementNS: (xmlns, name) => {
-				let el = getInternal(++idx);
-				dev: {
-					if (el && el.tagName.toLowerCase() !== name.toLowerCase())
-						mismatch(
-							`expected <${name}> (ns: ${xmlns}) but server rendered <${el.tagName.toLowerCase()}> (${SSR_ID}=${idx})`
-						);
-					if (!el && !isPruned(idx))
-						mismatch(
-							`could not find server-rendered element for <${name}> (ns: ${xmlns}) (${SSR_ID}=${idx})`
-						);
-				}
-				return el || old[0].createElementNS(xmlns, name);
-			},
-			head: old[0].head,
+			createElement: createEl,
+			createElementNS: createEl,
+			head: documentHead,
 		},
 		old[1],
-		(x) => {
-			let node = getRelative();
-			dev: {
-				if (node && node.nodeType !== 3)
-					mismatch(
-						`expected text node but found node of type ${node.nodeType} (${SSR_ID}=${idx})`
-					);
-				if (
-					node &&
-					node.nodeType === 3 &&
-					x != null &&
-					"" + x !== node.textContent
-				)
-					mismatch(
-						`text content differs - expected "${x}" but server rendered "${node.textContent}" (${SSR_ID}=${idx})`
-					);
-				if (!node && !isPruned(idx))
-					mismatch(
-						`could not find server-rendered text node for "${x}" (${SSR_ID}=${idx})`
-					);
-			}
-			return (node as Text) || old[2](x);
+		(text, parent) => {
+			let el = elData.get(parent as HTMLElement);
+			return el?._texts.get(el._textCounter++) || old[2](text, parent);
 		},
-		(x) => {
-			let node = getRelative();
-			dev: {
-				if (node && node.nodeType !== 8)
-					mismatch(
-						`expected comment node but found node of type ${node.nodeType} (${SSR_ID}=${idx})`
-					);
-				if (!node && !isPruned(idx))
-					mismatch(
-						`could not find server-rendered comment node (${SSR_ID}=${idx})`
-					);
-			}
-			return (node as Comment) || old[3](x);
+		(comment, parent) => {
+			let el = elData.get(parent as HTMLElement);
+			return el?._comments.get(el._commentCounter++) || old[3](comment, parent);
 		},
 		(init, style) => style.getAttribute(SSR_DATA) || old[4](init, style),
 		adopted,
-		(stage, _cx, res) => {
-			if (stage <= DomLifecycleState.Init) inits.push(res);
-			else mounts.push(res);
+		(_cx, result) => {
+			promises.push(result);
+			return hydratedPromise;
 		},
-		(lifecycle, _init, state, cx) => {
-			if (lifecycle == DomComponentState.AfterComponentInit) {
-				let ssr = data.d[componentIdx++];
-				if (ssr) {
-					applyState(state, ssr as SerializedState);
-					cx.load = undefined;
-				}
+		(lifecycle, _init, _state, cx, parent) => {
+			let parentData = getCx(parent);
+			if (lifecycle == DomComponentState.BeforeComponentInit) {
+				let keyRoot = parentData._key ? parentData._key + "." : "";
+				let data = {
+					_key: (keyRoot + parentData._componentCount++) as SsrComponentKey,
+					_componentCount: 0,
+					_elementCount: 0,
+					_mapAsyncCount: 0,
+				} satisfies ComponentData;
+
+				cxMap.set(cx, data);
+			} else if (lifecycle == DomComponentState.AfterComponentInit) {
+				let data = getCx(cx);
+				if (loadData.has(data._key))
+					cx.load = () =>
+						hold(
+							data._key,
+							Promise.resolve(deserialize(loadData.get(data._key)!))
+						);
 			}
 		},
-	] as const satisfies DomImpl;
+		adopted,
+	];
+	let mapAsync = mapAsyncHook;
 
 	setDomImpl(() => vdom);
+	setMapAsyncHook(() => (cx, promise) => {
+		let data = getCx(cx);
+		return hold(
+			(data._key + "#" + data._mapAsyncCount++) as SsrMapAsyncKey,
+			promise
+		);
+	});
 	let root = await component();
-	while (inits.length) {
-		await Promise.all(inits.splice(0));
-	}
-	setDomImpl(_old);
 
-	await Promise.all(mounts);
+	for (let key of ssrData.o) await replay(key);
+	while (pending.size) await replay(pending.keys().next().value!);
+
+	while (promises.length) await Promise.allSettled(promises.splice(0));
+	setMapAsyncHook(mapAsync);
+	setDomImpl(_old); // TODO replace with minimal domimpl for cx.load on navigation
+	hydratedCb!();
 
 	return root;
 };

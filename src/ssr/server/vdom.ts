@@ -8,6 +8,7 @@ import {
 	DomNode,
 	DomStyleElement,
 	DomTextNode,
+	MapAsyncHook,
 } from "dreamland/core";
 
 // @ts-expect-error rrweb-cssom doesn't have types
@@ -21,8 +22,14 @@ import {
 } from "domhandler";
 import { parseDocument } from "htmlparser2";
 import renderToString from "dom-serializer";
-import { SSR_DATA, SSR_ID } from "../common/consts";
-import { ObjectMap, WatchedState, watchState } from "../common/serialize";
+import {
+	SSR_DATA,
+	SSR_ID,
+	SsrComponentKey,
+	SsrElementKey,
+	SsrMapAsyncKey,
+} from "../common/definitions";
+import { ObjectMap, SerializedVal, serializeVal } from "../common/serialize";
 
 function fromDomhandler(node: DomHandlerNode, parent: Node): Node {
 	let newNode: Node;
@@ -47,13 +54,13 @@ function fromDomhandler(node: DomHandlerNode, parent: Node): Node {
 }
 
 export class Node implements DomNode {
-	_id!: number;
 	nodeType!: number;
 
 	parent: Node | null = null;
 	childNodes: Node[] = [];
 
 	appendChild(node: Node) {
+		node.parent?.removeChild(node);
 		node.parent = this;
 		if (!this.childNodes.includes(node)) this.childNodes.push(node);
 		return node;
@@ -68,7 +75,7 @@ export class Node implements DomNode {
 	}
 
 	insertBefore(node: Node, anchor: Node) {
-		this.removeChild(node);
+		node.parent?.removeChild(node);
 		node.parent = this;
 		// a null/absent anchor means append, per the DOM spec -- findIndex would
 		// return -1 and splice(-1) inserts before the *last* child instead
@@ -127,6 +134,10 @@ class ClassList extends Array implements DomClassList {
 }
 
 export class Element extends Node implements DomElement {
+	__ssr_el_key: SsrElementKey | null = null;
+	__ssr_text_count: number = 0;
+	__ssr_comment_count: number = 0;
+
 	nodeType: number = 1;
 
 	namespace?: string;
@@ -263,8 +274,17 @@ export class Style extends Element implements DomStyleElement {
 }
 
 export class Comment extends Node implements DomCommentNode {
+	__ssr_comment: number | null = null;
 	nodeType: number = 8;
-	data: string;
+
+	_data: string = "";
+
+	get data(): string {
+		return this._data;
+	}
+	set data(val: string | number) {
+		this._data = "" + val;
+	}
 
 	constructor(text: string) {
 		super();
@@ -278,9 +298,17 @@ export class Comment extends Node implements DomCommentNode {
 }
 
 export class Text extends Node implements DomTextNode {
+	__ssr_text: number | null = null;
 	nodeType: number = 3;
 
-	data: string;
+	_data: string = "";
+
+	get data(): string {
+		return this._data;
+	}
+	set data(val: string | number) {
+		this._data = "" + val;
+	}
 
 	constructor(text: string) {
 		super();
@@ -293,42 +321,101 @@ export class Text extends Node implements DomTextNode {
 	}
 }
 
+interface ComponentData {
+	_key: SsrComponentKey;
+	_componentCount: number;
+	_elementCount: number;
+	_mapAsyncCount: number;
+	_state?: SerializedVal;
+}
+
 export let newVDom = () => {
-	let elArr: Node[] = [];
-	let push = <T extends Node>(el: T): T => {
-		let i = elArr.push(el) - 1;
-		el._id = i;
-		if (el instanceof Element) el.setAttribute(SSR_ID, "" + i);
+	let identCount = 0;
+
+	let rootCxData = {
+		_key: "" as SsrComponentKey,
+		_componentCount: 0,
+		_elementCount: 0,
+		_mapAsyncCount: 0,
+	} satisfies ComponentData;
+	let cxMap: Map<ComponentContext<any>, ComponentData> = new Map();
+	let objectMap: ObjectMap = new Map();
+
+	let getCx = (cx?: ComponentContext<any>): ComponentData => {
+		return (cx && cxMap.get(cx)) || rootCxData;
+	};
+
+	let push = <T extends Element>(
+		cx: ComponentContext<any> | undefined,
+		el: T
+	): T => {
+		let data = getCx(cx);
+		let key = (data._key + ":" + data._elementCount++) as SsrElementKey;
+		el.__ssr_el_key = key;
+		el.setAttribute(SSR_ID, key);
 		return el;
 	};
 
-	let identCount = 0;
-	let componentCount = 0;
-	let stateArr: Map<number, WatchedState> = new Map();
-	let objectMap: ObjectMap = new Map();
-
 	let promises: (Promise<any> | any)[] = [];
 
-	function createElement(type: "style"): DomStyleElement;
+	let order: (SsrComponentKey | SsrMapAsyncKey)[] = [];
+	let record = <T>(
+		key: SsrComponentKey | SsrMapAsyncKey,
+		promise: Promise<T>
+	) =>
+		// so that its one promise step
+		promise.then(
+			(v) => {
+				order.push(key);
+				return v;
+			},
+			(e) => {
+				order.push(key);
+				throw e;
+			}
+		);
+
+	let mapAsyncHandler: MapAsyncHook = (cx, promise) => {
+		let data = getCx(cx);
+		let out = record(
+			(data._key + "#" + data._mapAsyncCount++) as SsrMapAsyncKey,
+			promise
+		);
+		promise.catch(() => {});
+		promises.push(out);
+		return out;
+	};
+
+	function createElement(
+		type: "style",
+		xmlns?: string,
+		cx?: ComponentContext<any>
+	): DomStyleElement;
 	function createElement(
 		type: string,
 		xmlns?: string,
 		cx?: ComponentContext<any>
 	): DomElement;
-	function createElement(type: string): DomElement {
-		if (type === "style") return push(new Style());
-		return push(new Element(type));
+	function createElement(
+		type: string,
+		_: any,
+		cx?: ComponentContext<any>
+	): DomElement {
+		if (type === "style") return push(cx, new Style());
+		return push(cx, new Element(type));
 	}
 
 	let doc = {
 		createElement,
-		createElementNS(ns: string, type: string) {
-			return push(new Element(type, ns));
+		createElementNS(ns: string, type: string, cx: ComponentContext<any>) {
+			return push(cx, new Element(type, ns));
 		},
 
-		elArr,
-		stateArr,
+		cxMap,
 		objectMap,
+		order,
+
+		mapAsyncHandler,
 
 		promises,
 
@@ -343,29 +430,55 @@ export let newVDom = () => {
 	return [
 		doc,
 		Node,
-		(text?: any) => push(new Text("" + text)),
-		(text?: any) => push(new Comment("" + text)),
+		(text, parent) => {
+			let node = new Text("" + text);
+			node.__ssr_text = (parent as Element).__ssr_text_count++;
+			return node;
+		},
+		(text, parent) => {
+			let node = new Comment("" + text);
+			node.__ssr_comment = (parent as Element).__ssr_comment_count++;
+			return node;
+		},
 		(_component, style) => {
 			let ret = "" + identCount++;
 			style.setAttribute(SSR_DATA, ret);
 			return ret;
 		},
 		() => false,
-		(_state, _cx, result) => {
+		(_cx, result) => {
 			promises.push(result);
 		},
-		(lifecycle, _init, state, cx) => {
-			if (lifecycle == DomComponentState.AfterComponentInit) {
-				let idx = componentCount++;
+		(lifecycle, _init, _state, cx, parent) => {
+			let parentData = getCx(parent);
+			if (lifecycle == DomComponentState.BeforeComponentInit) {
+				let keyRoot = parentData._key ? parentData._key + "." : "";
+				let data = {
+					_key: (keyRoot + parentData._componentCount++) as SsrComponentKey,
+					_componentCount: 0,
+					_elementCount: 0,
+					_mapAsyncCount: 0,
+				} satisfies ComponentData;
+
+				cxMap.set(cx, data);
+			} else if (lifecycle == DomComponentState.AfterComponentInit) {
+				let data = getCx(cx);
+
 				// we are in ssr, no running mounts
 				cx.mount = undefined;
 				let load = cx.load;
 				if (load) {
-					cx.load = async () => {
-						stateArr.set(idx, await watchState(state, objectMap, load));
-					};
+					cx.load = () =>
+						record(
+							data._key,
+							load().then((x) => {
+								data._state = serializeVal(objectMap, x);
+								return x;
+							})
+						);
 				}
 			}
 		},
+		() => true,
 	] as const satisfies DomImpl;
 };

@@ -1,5 +1,6 @@
 import { MAP } from "../consts";
 import { CSS_COMPONENT, CSS_IDENT } from "../css";
+import { currentComponentCx } from "../cx";
 import { Pointer } from "../state/pointers";
 import { findLIS } from "../utils";
 import { ComponentChild } from "./definitions";
@@ -70,7 +71,7 @@ export let flattenChildRet = (
 
 export let mapChild = (
 	child: ComponentChild,
-	parent: DomNode,
+	parent: DomElement,
 	cssIdent?: string,
 	last?: OptionalMapChildRet
 ): MapChildRet => {
@@ -85,13 +86,17 @@ export let mapChild = (
 	if (child == null || typeof child == "boolean") {
 		return last?._type == ChildStateType.Comment
 			? last
-			: { _type: ChildStateType.Comment, _node: new_Comment(""), _value: 0 };
+			: {
+					_type: ChildStateType.Comment,
+					_node: new_Comment("", parent, currentComponentCx),
+					_value: 0,
+				};
 	} else if (child instanceof Pointer) {
 		let ident = child._cx?.id || cssIdent,
 			val = child.value;
 		let ret: PointerChildState = {
 			_type: ChildStateType.Pointer,
-			_anchor: new_Comment("["),
+			_anchor: new_Comment("[", parent, currentComponentCx),
 			_ptr: child,
 			_inner: mapChild(val, parent, ident, last),
 		};
@@ -153,7 +158,7 @@ export let mapChild = (
 		}
 		return {
 			_type: ChildStateType.Text,
-			_node: new_Text(child),
+			_node: new_Text(child, parent, currentComponentCx),
 			_value: child,
 		};
 	}

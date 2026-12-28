@@ -6,20 +6,26 @@ import type { DomImpl } from "../../dist/core.js";
 import { render } from "../../dist/ssr.server.js";
 import { hydrate } from "../../dist/ssr.client.js";
 
-// these are the options dreamland/vite's renderSsr uses. the client decodes the
-// payload by round-tripping it through a textarea, so serializing it any other
-// way would test a pipeline nobody runs
+// these are the options dreamland/vite's renderSsr uses. the client parses the
+// payload script's text as is, so any escaping these add to it corrupts state --
+// serializing it any other way would test a pipeline nobody runs
 let CFG = { encodeEntities: "utf8", decodeEntities: false } as const;
 
+/** `[parsedIndex, ...[counter, length]]`: one parsed text node, and how to split it */
+export type TextInfo = [number, ...[number | null, number][]];
+/** `[parsedIndex, counter]` */
+export type CommentInfo = [number, number];
+
+// component keys are a path of per-parent counters ("0.1"), element keys add a
+// per-component one ("0.1:2"), and so do mapAsync keys ("0.1#0")
 export interface SsrPayload {
 	k /* interned keys */: string[];
-	v /* interned primitives */: any[];
+	p /* interned primitives */: any[];
 	r /* interned refs */: any[];
-	d /* component state */: Record<number, any>;
-	n /* text/comments: [parent, childIndex] */: Record<number, any>;
-	t /* text splits */: [number, number, number][];
-	p /* pruned id ranges, dev build only */?: (number | [number, number])[];
-	c /* css idents seen, dev build only */?: string[];
+	d /* load patches, by component key */: Record<string, any>;
+	o /* component and mapAsync keys, in the order they settled */: string[];
+	t /* text nodes, by parent element key */: Record<string, TextInfo[]>;
+	c /* comment nodes, by parent element key */: Record<string, CommentInfo[]>;
 }
 
 export interface Rendered {
@@ -135,7 +141,7 @@ export let roundTrip = async (
 
 // hydration deliberately leaves dlssri on the dom, so it is noise when comparing
 // what the server sent against what the client ended up with
-export let norm = (html: string) => html.replace(/ dlssri="\d+"/g, "");
+export let norm = (html: string) => html.replace(/ dlssri="[^"]*"/g, "");
 
 // a flat, readable description of a node's children. `<b>` for elements,
 // quoted for text, `!` for comments -- enough to catch a stray anchor or a
@@ -157,12 +163,4 @@ export let comments = (el: any): string[] =>
 		.filter((n: any) => n.nodeType === 8)
 		.map((n: any) => n.data);
 
-/** every id in the payload that has no entry: pruned nodes and plain elements */
-export let holes = (p: SsrPayload) => {
-	let ids = Object.keys(p.n).map(Number);
-	let max = Math.max(...ids, 0);
-	let present = new Set(ids);
-	let out: number[] = [];
-	for (let i = 0; i <= max; i++) if (!present.has(i)) out.push(i);
-	return out;
-};
+export let sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

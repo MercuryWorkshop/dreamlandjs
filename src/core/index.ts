@@ -1,7 +1,12 @@
 import { defineUse } from "./state";
 import "./state";
 
-export { Pointer } from "./state/pointers";
+export {
+	Pointer,
+	MapAsyncHook,
+	mapAsyncHook,
+	setMapAsyncHook,
+} from "./state/pointers";
 export {
 	Stateful,
 	StatefulListener,
@@ -42,7 +47,6 @@ export {
 	DomIsAdopted,
 	DomComponentState,
 	DomComponentCallback,
-	DomLifecycleState,
 	DomLifecycleCallback,
 } from "./jsx/dom";
 

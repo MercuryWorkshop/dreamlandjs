@@ -291,12 +291,10 @@ export let router: ComponentState<typeof Router>;
 export function Router(
 	this: FC<
 		{
-			initial?: [path: string, origin: string] | [path: string] | [];
+			location?: [path: string, origin: string] | [path: string] | [];
 			children: HTMLElement | HTMLElement[];
 		},
 		{
-			el?: ShowElement;
-
 			navigate: (path: string) => Promise<string | undefined>;
 			ssgables: () => [string, string][];
 			[NO_CHANGE]: true;
@@ -310,13 +308,17 @@ export function Router(
 		validateRoute(routes);
 	}
 
+	let latestPromise: ReturnType<typeof route>;
+	let mountedCb: () => void,
+		mounted = new Promise<void>((r) => (mountedCb = r));
 	let latestNavId = 0;
 	let route = async (
 		initial: boolean,
 		path = location.pathname,
 		origin = location.origin
 	) => {
-		let currentNavId = ++latestNavId;
+		let navId = ++latestNavId;
+
 		let realPath = new URL(path, origin).pathname;
 		if (realPath.endsWith(".html"))
 			realPath = realPath.slice(0, realPath.length - 5);
@@ -342,16 +344,24 @@ export function Router(
 			await reconciled._dep;
 		}
 
-		if (currentNavId !== latestNavId) return [];
-		this.el = el;
-
-		return [this.el && realPath, reconciled?._late] as const;
+		return [
+			el,
+			realPath,
+			(async () => {
+				await mounted;
+				if (navId == latestNavId) await reconciled._late();
+			})(),
+		] as const;
 	};
 	this.navigate = async (path) => {
-		let [ret, late] = await route(false, path);
-		await late?.();
-		if (ret) history.pushState(null, "", ret);
-		return ret;
+		this.location = [path];
+		return latestPromise!.then(async ([, ret, late]) => {
+			if (ret) {
+				await late;
+				history.pushState(null, "", ret);
+				return ret;
+			}
+		});
 	};
 
 	this.ssgables = () => {
@@ -376,27 +386,24 @@ export function Router(
 		return traverse("", routes);
 	};
 
-	let late: () => Promise<void> | void;
-	let ran: boolean | undefined;
-	this.cx.init = () => {
-		let [path, origin] = this.initial || [];
-		return route(true, path, origin).then(([_, _late]) => {
-			if (ran) _late?.();
-			else late = _late;
-		});
-	};
+	let notInitial = false;
+	let routed = use(this.location).mapAsync(
+		(location) =>
+			(latestPromise = route(
+				!notInitial && (notInitial = true),
+				...(location || [])
+			))
+	);
 
 	this.cx.mount = () => {
+		mountedCb();
 		addEventListener("popstate", () => {
-			route(false).then(([_, late]) => late?.());
+			this.location = [];
 		});
-		let ret = late?.();
-		ran = true;
-		return ret;
 	};
 
 	// eslint-disable-next-line @typescript-eslint/no-this-alias
 	router = this;
 
-	return <>{use(this.el)}</>;
+	return <>{routed.map((x) => x?.[0])}</>;
 }
