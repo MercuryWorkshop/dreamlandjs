@@ -1,4 +1,10 @@
-import { ComponentInstance, stateProxy, FC, css } from "dreamland/core";
+import {
+	ComponentInstance,
+	stateProxy,
+	FC,
+	css,
+	ComponentContext,
+} from "dreamland/core";
 import { Route, router, Router, RouterState } from "dreamland/router";
 import { jsx } from "dreamland/jsx-runtime";
 import { docComponents } from "./docs";
@@ -102,15 +108,11 @@ FancyLoader.style = css`
 	}
 `;
 
-function App(this: FC<{ url?: string }, { el: ComponentInstance<any> }>) {
-	let title = use(this.el).map((x) => {
-		let title = x?.$?.pageTitle;
+function App(this: FC<{ url?: string }, { elCx?: ComponentContext<any> }>) {
+	let title = use(this.elCx).map((x) => {
+		let title = x?.pageTitle;
 		return (title ? title + " | " : "") + "dreamland.js";
 	});
-
-	this.cx.init = () => {
-		stateProxy(this, "el", use(router.el as ComponentInstance<any>));
-	};
 
 	return (
 		<>
