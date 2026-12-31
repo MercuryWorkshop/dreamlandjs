@@ -1,17 +1,16 @@
 import { Link } from "dreamland/router";
-import { dl, ssr } from "dl:bundle";
 import { Columns } from "./main/helpers";
-import { BundleSize } from "./main/frameworks";
+import { BundleSize, Size } from "./main/frameworks";
 import { ExamplesCarousel } from "./main/examples";
 
 <Columns reverse={false}>
 	<div>
 		## Lean and modular
-		dreamland core is {dl.bundle}kb minified before
-		treeshaking ({dl.gzip}kb gzipped; {dl.brotli}kb brotli'd) with modern
+		dreamland core is <Size module="dl" kind="bundle" />kb minified before
+		treeshaking (<Size module="dl" kind="gzip" />kb gzipped; <Size module="dl" kind="brotli" />kb brotli'd) with modern
 		features like scoped CSS-in-JS included. It's modular, with everything
 		except the state system being treeshakeable. SSR/prerendering support only
-		adds {ssr.bundle}kb minified to the client.
+		adds <Size module="ssr" kind="bundle" />kb minified to the client.
 	</div>
 	<div>
 		**Minimal counter app bundle size** (minified and brotli sizes)

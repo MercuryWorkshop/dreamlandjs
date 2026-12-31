@@ -8,16 +8,17 @@ import {
 	hydrateIn,
 } from "./harness.ts";
 
-// Only what a `cx.load` writes gets serialized, so every test here does its
-// writing inside one. The client skips a load whose component has a payload
-// entry, which is what makes the sided() trick below load-bearing: the client
-// body computes a *different* value and never gets to run, so anything the
-// client ends up holding must have come across the wire.
+// Only the patch a `cx.load` resolves to gets serialized, so every test here
+// returns its values from one. When a component has a payload entry, the client
+// swaps its load for the deserialized patch, which is what makes the sided()
+// trick below load-bearing: the client's load would compute a *different* value
+// and never gets to run, so anything the client ends up holding must have come
+// across the wire.
 
 let sided = (build: (side: string) => any) => {
 	let side = "server";
 	let App = function (this: any) {
-		this.cx.load = () => Object.assign(this, build(side));
+		this.cx.load = async () => build(side);
 		return jsx("main", {});
 	};
 	return {
@@ -112,42 +113,41 @@ ssrTest("arrays, maps and sets round-trip", async () => {
 	check("set contents").assertEq([...state.set].join(","), "a,b");
 });
 
-ssrTest(
-	"[NO_CHANGE] opts a component's state out of serialization",
-	async () => {
-		let App = function (this: any) {
-			this[NO_CHANGE] = true;
-			this.cx.load = () => {
-				this.secret = "must not ship";
-				this.alsoSecret = { token: "nope" };
-			};
-			return jsx("main", {});
-		};
+ssrTest("[NO_CHANGE] opts a load patch out of serialization", async () => {
+	let App = function (this: any) {
+		this.cx.load = async () => ({
+			[NO_CHANGE]: true,
+			secret: "must not ship",
+			alsoSecret: { token: "nope" },
+		});
+		return jsx("main", {});
+	};
 
-		let r = await serverRender(App);
-		check("no keys serialized").assertEq(r.payload.k.includes("secret"), false);
-		check("no values serialized").assertEq(
-			JSON.stringify(r.payload.v).includes("must not ship"),
-			false
-		);
-		check("nested value did not leak").assertEq(
-			JSON.stringify(r.payload).includes("nope"),
-			false
-		);
-	}
-);
+	let r = await serverRender(App);
+	check("no keys serialized").assertEq(r.payload.k.includes("secret"), false);
+	check("no values serialized").assertEq(
+		JSON.stringify(r.payload).includes("must not ship"),
+		false
+	);
+	check("nested value did not leak").assertEq(
+		JSON.stringify(r.payload).includes("nope"),
+		false
+	);
+});
 
 ssrTest("[NO_CHANGE] on a nested object keeps it out of a value", async () => {
 	// the marker has to be honoured while walking a value, not only when deciding
 	// whether to watch a state object -- otherwise anything a load happens to hang
 	// off its state carries the marked object across with it
 	let App = function (this: any) {
-		this.cx.load = () => {
+		this.cx.load = async () => {
 			let marked: any = { token: "nope" };
 			marked[NO_CHANGE] = true;
-			this.direct = marked;
-			this.nested = { ok: "yes", inner: marked };
-			this.inList = [marked, "tail"];
+			return {
+				direct: marked,
+				nested: { ok: "yes", inner: marked },
+				inList: [marked, "tail"],
+			};
 		};
 		return jsx("main", {});
 	};
@@ -158,7 +158,7 @@ ssrTest("[NO_CHANGE] on a nested object keeps it out of a value", async () => {
 		false
 	);
 	check("the unmarked neighbour still shipped").assertEq(
-		JSON.stringify(r.payload.v).includes("yes"),
+		JSON.stringify(r.payload.p).includes("yes"),
 		true
 	);
 });
@@ -169,11 +169,11 @@ ssrTest("dom nodes and functions are not serialized", async () => {
 	let side = "server";
 	let App = function (this: any) {
 		this.el = "client-built";
-		this.cx.load = () => {
-			this.fn = () => "nope";
-			this.el = side === "server" ? jsx("div", {}) : "client-built";
-			this.keep = "yes";
-		};
+		this.cx.load = async () => ({
+			fn: () => "nope",
+			el: jsx("div", {}),
+			keep: side,
+		});
 		return jsx("main", {});
 	};
 
@@ -181,8 +181,7 @@ ssrTest("dom nodes and functions are not serialized", async () => {
 	check("keeps plain values").assertEq(r.payload.k.includes("keep"), true);
 	check("drops functions").assertEq(r.payload.k.includes("fn"), false);
 	check("drops nodes").assertEq(r.payload.k.includes("el"), false);
-	// `root` is assigned to the raw state object rather than through the proxy, so
-	// it never notifies and never reaches a payload
+	// `root` lives on the component's state, but only the patch is serialized
 	check("drops the component root").assertEq(
 		r.payload.k.includes("root"),
 		false
@@ -191,6 +190,10 @@ ssrTest("dom nodes and functions are not serialized", async () => {
 	let win = mountDocument(r);
 	side = "client";
 	let root: any = await hydrateIn(win, App);
+	check("the rest of the patch was applied").assertEq(
+		root.$.state.keep,
+		"server"
+	);
 	check("did not clobber the client's own value").assertEq(
 		root.$.state.el,
 		"client-built"
@@ -199,9 +202,7 @@ ssrTest("dom nodes and functions are not serialized", async () => {
 
 ssrTest("values are interned rather than repeated", async () => {
 	let Child = function (this: any) {
-		this.cx.load = () => {
-			this.label = "a repeated value";
-		};
+		this.cx.load = async () => ({ label: "a repeated value" });
 		return jsx("li", {});
 	};
 	let App = function () {
@@ -209,7 +210,7 @@ ssrTest("values are interned rather than repeated", async () => {
 	};
 
 	let r = await serverRender(App);
-	let occurrences = r.payload.v.filter(
+	let occurrences = r.payload.p.filter(
 		(x: any) => x === "a repeated value"
 	).length;
 	check("stored once").assertEq(occurrences, 1);
@@ -225,14 +226,13 @@ ssrTest("cyclic state round-trips with its identity intact", async () => {
 	// need their own identity for this, not just plain objects
 	let side = "server";
 	let App = function (this: any) {
-		this.cx.load = () => {
+		this.cx.load = async () => {
 			let obj: any = { name: side };
 			obj.self = obj;
-			this.obj = obj;
 
 			let arr: any[] = [];
 			arr.push(arr, side);
-			this.arr = arr;
+			return { obj, arr };
 		};
 		return jsx("main", {});
 	};
@@ -274,15 +274,11 @@ ssrTest(
 		// two components that reach the same object both point at one interned entry
 		let shared = { tag: "shared" };
 		let Child = function (this: any) {
-			this.cx.load = () => {
-				this.s = shared;
-			};
+			this.cx.load = async () => ({ s: shared });
 			return jsx("span", {});
 		};
 		let App = function (this: any) {
-			this.cx.load = () => {
-				this.s = shared;
-			};
+			this.cx.load = async () => ({ s: shared });
 			return jsx("main", { children: jsx(Child, {}) });
 		};
 
@@ -300,22 +296,18 @@ ssrTest(
 	}
 );
 
-ssrTest("KNOWN BUG: a wrapper component keeps its own load state", async () => {
-	// a payload entry is keyed on the element its component returned, but a
-	// wrapper and the component it wraps return the *same* element -- so whichever
-	// load settles last overwrites the other's entry, and on the client both
-	// contexts read that one entry back into their own state
+ssrTest("wrapper and inner components keep their own load state", async () => {
 	let Inner = function (this: any) {
 		this.cx.load = async () => {
 			await new Promise((r) => setTimeout(r, 2));
-			this.innerVal = "inner";
+			return { innerVal: "inner" };
 		};
 		return jsx("main", {});
 	};
 	let Outer = function (this: any) {
 		this.cx.load = async () => {
 			await new Promise((r) => setTimeout(r, 4));
-			this.outerVal = "outer";
+			return { outerVal: "outer" };
 		};
 		return jsx(Inner, {});
 	};
@@ -331,14 +323,9 @@ ssrTest("KNOWN BUG: a wrapper component keeps its own load state", async () => {
 	);
 });
 
-ssrTest("KNOWN BUG: a data component with a load does not crash", async () => {
-	// same root cause as the wrapper case: the entry is anchored on state.root,
-	// which for a component returning a non-node is whatever it returned. writing
-	// a property to a string throws in strict mode
+ssrTest("a data component with a load does not crash", async () => {
 	let Data: any = function (this: any) {
-		this.cx.load = () => {
-			this.x = 1;
-		};
+		this.cx.load = async () => ({ x: 1 });
 		return "just a string";
 	};
 	let App = function () {

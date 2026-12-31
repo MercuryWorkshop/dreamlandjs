@@ -1,35 +1,55 @@
 import { css, type FC } from "dreamland/core";
 
-// @ts-expect-error dl:frameworks untyped
-import _frameworks from "dl:frameworks";
-let frameworks = _frameworks as {
-	name: string;
-	bundle: number;
-	gzip: number;
-	brotli: number;
-}[];
-frameworks.sort((a, b) => a.brotli - b.brotli);
-
-let max = frameworks[frameworks.length - 1].brotli;
+import getAppSizes, {
+	type AppBundleSize,
+} from "../../util/app-bundle-size/index.ts";
+import {
+	getFrameworkInfo,
+	type FrameworkInfo,
+	type FrameworkSize,
+} from "../../util/framework-info.ts";
 
 let format = (bytes: number) => (bytes / 1024).toFixed(1);
 
-export function BundleSize(this: FC) {
+export function Size(
+	this: FC<
+		{ module: keyof FrameworkInfo; kind: keyof FrameworkSize },
+		{ size: string }
+	>
+) {
+	this.size = "";
+	this.cx.load = async () => ({
+		size: (await getFrameworkInfo())[this.module][this.kind],
+	});
+
+	return <span>{use(this.size)}</span>;
+}
+
+export function BundleSize(this: FC<{}, { frameworks: AppBundleSize[] }>) {
+	this.frameworks = [];
+	this.cx.load = async () => ({
+		frameworks: (await getAppSizes()).sort((a, b) => a.brotli - b.brotli),
+	});
+
 	return (
 		<div>
-			{frameworks.map(({ name, bundle, brotli }) => (
-				<>
-					<div class="name">{name}</div>
-					<div
-						class="bar"
-						class:dreamland={name === "dreamland"}
-						style={{ "--size": brotli / max }}
-					/>
-					<div class="value">
-						{format(brotli)}kb <span>{format(bundle)}kb min</span>
-					</div>
-				</>
-			))}
+			{use(this.frameworks).map((frameworks) =>
+				frameworks.map(({ name, bundle, brotli }) => (
+					<>
+						<div class="name">{name}</div>
+						<div
+							class="bar"
+							class:dreamland={name === "dreamland"}
+							style={{
+								"--size": brotli / frameworks[frameworks.length - 1].brotli,
+							}}
+						/>
+						<div class="value">
+							{format(brotli)}kb <span>{format(bundle)}kb min</span>
+						</div>
+					</>
+				))
+			)}
 		</div>
 	);
 }

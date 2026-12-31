@@ -18,7 +18,7 @@ dreamland provides a Vite plugin to enable SSR on the dev server for easy setup:
    - The server file should export a function that uses `render` from `dreamland/ssr/server` to render the common file's export into `domhandler` elements
    - The client file should use `hydrate` from `dreamland/ssr/client` to hydrate the common file's export. This is your new client entrypoint.
 2. Add `<!--ssr-head-->` and `<!--ssr-body-->` to your html entrypoint, with `ssr-body` replacing the existing app root and `ssr-head` wherever you want to keep the SSR data.
-3. Add the `devSsr` plugin to your vite.config.ts, configuring the server entrypoint with the `entry` key.
+3. Add the `ssr` plugin to your vite.config.ts, configuring the server entrypoint with the `entry` key. Keep it enabled for production builds too, since it also removes `cx.load` functions from client code.
 4. Confirm ssr is working and hydrating on the dev server.
 
 You can use SSR in production builds as well by telling vite to build a SSR bundle with `--ssr` and the server entrypoint, importing your render function from that bundle, and using the `renderSsr` helper from `dreamland/vite` to render the page like the dev server does.

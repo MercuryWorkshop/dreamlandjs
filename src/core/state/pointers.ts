@@ -11,9 +11,19 @@ import {
 	stepCollectors,
 	InternalStateful,
 	_callStateListeners,
+	createState,
 } from "./state";
 import { useTrap, UseTrapMap, useTrapMap } from "./use";
 import { StateListenerNode, walkStateListeners } from "./util";
+
+export type MapAsyncHook = <T>(
+	cx: ComponentContext<any> | undefined,
+	result: Promise<T>
+) => Promise<T>;
+export let mapAsyncHook: () => MapAsyncHook = () => (_cx, result) => result;
+export let setMapAsyncHook = (hook: () => MapAsyncHook) => {
+	mapAsyncHook = hook;
+};
 
 let constraints: WeakMap<any, Pointer<any>[]> = WEAKMAP();
 
@@ -302,6 +312,37 @@ export class Pointer<T> {
 		return this.map((x) => Array.from(x).map(func));
 	}
 
+	mapAsync<U>(func: (val: T) => Promise<U>): MapAsyncPointer<U> {
+		let state = createState({ _pending: true }) as Stateful<{
+			_val?: U;
+			_error?: unknown;
+			_pending: boolean;
+		}>;
+		let run = 0;
+		let ret = use(state._val) as MapAsyncPointer<U>;
+		ret.pending = use(state._pending);
+		ret.error = use(state._error);
+		maybeListen(this, state, (x) => {
+			let id = ++run;
+			state._pending = true;
+			mapAsyncHook()(currentComponentCx, func(x))
+				.then((v) => {
+					if (id == run) {
+						state._val = v;
+						state._error = undefined;
+						state._pending = false;
+					}
+				})
+				.catch((e) => {
+					if (id == run) {
+						state._error = e;
+						state._pending = false;
+					}
+				});
+		});
+		return ret;
+	}
+
 	constrain(to: any) {
 		let arr = to[NO_CHANGE];
 		if (!arr && !(arr = constraints.get(to))) constraints.set(to, (arr = []));
@@ -315,6 +356,11 @@ export class Pointer<T> {
 			arr.splice(idx, 1);
 		}
 	}
+}
+
+export interface MapAsyncPointer<T> extends Pointer<T | undefined> {
+	pending: Pointer<boolean>;
+	error: Pointer<unknown | undefined>;
 }
 
 export let unwrapValue = <T>(val: Pointer<T> | T): T =>

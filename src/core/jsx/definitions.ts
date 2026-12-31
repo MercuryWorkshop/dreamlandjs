@@ -29,6 +29,10 @@ type ComponentStateProps<T extends Component<any, any>> =
 		? StateProps<Props, This>
 		: never;
 
+type StatePatch<StatefulProps extends object> = {
+	[K in keyof BanProps<StatefulProps>]?: BanProps<StatefulProps>[K];
+};
+
 export type FC<
 	Props extends BanProps<Props> = {},
 	This extends BanProps<This> = {},
@@ -51,8 +55,8 @@ type ComponentCx<StatefulProps extends { [DREAMLAND]?: never } & object> = {
 	state: Stateful<StatefulProps>;
 	id?: string;
 
-	load?: () => Promise<any> | any;
-	init?: () => Promise<any> | any;
+	/// returns state patch. DO NOT MODIFY `this`
+	load?: () => Promise<StatePatch<StatefulProps>>;
 	mount?: () => Promise<any> | any;
 } & {
 	[K in keyof DLComponentContextExtraProps]?: DLComponentContextExtraProps[K];

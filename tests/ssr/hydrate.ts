@@ -129,17 +129,14 @@ ssrTest("null pointer children round-trip", async () => {
 });
 
 ssrTest("a mid-render value keeps later child offsets aligned", async () => {
-	// the body runs before init settles, so both sides stamp a placeholder comment
+	// the body runs before load settles, so both sides stamp a placeholder comment
 	// for the empty value. the server then resolves it, drops the placeholder and
 	// emits a text node -- which the client can only locate by child index. the
 	// client's own placeholder is briefly in the dom at that index, so an offset
 	// read after it is inserted lands on the comment instead of the text
 	let App: any = function (this: any) {
 		this.title = undefined as string | undefined;
-		this.cx.init = async () => {
-			await Promise.resolve();
-			this.title = "resolved";
-		};
+		this.cx.load = async () => ({ title: "resolved" });
 		return jsx("main", { children: use(this.title) });
 	};
 
@@ -172,7 +169,10 @@ ssrTest("adjacent text nodes are re-split", async () => {
 
 	// one entry per node in the run, including the trailing one that never needs
 	// splitting -- redundant but harmless, so this only asserts the split exists
-	check("payload carries the split").assertEq(r.payload.t.length > 0, true);
+	check("payload carries the split").assertDeepEq(
+		Object.values(r.payload.t).map((x) => x.map((y) => y.length - 1)),
+		[[2]]
+	);
 	check("text is two nodes again").assertEq(shape(p), '"one","two",<i>');
 	check("markup is unchanged").assertEq(norm(r.client), norm(r.body));
 });
