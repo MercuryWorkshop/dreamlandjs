@@ -16,15 +16,17 @@ export type TextInfo = [
 ];
 export type CommentInfo = [parsedIndex: number, parentCounter: number];
 
-export interface SsrData {
-	// State
+export interface SsrStateData {
 	k /* keys */: KeyStore;
 	p /* prims */: PrimStore;
 	r /* refs */: RefStore;
 	d /* data */: Record<SsrComponentKey, BakedVal>;
 	o /* order */: (SsrComponentKey | SsrMapAsyncKey)[];
+	s /* scopes */: Record<string, SsrComponentKey>;
+}
 
-	// DOM - keyed by `parent` param
+export interface SsrData extends SsrStateData {
+	// keyed by `parent` param
 	t /* texts */: Record<SsrElementKey, TextInfo[]>;
 	c /* comments */: Record<SsrElementKey, CommentInfo[]>;
 }

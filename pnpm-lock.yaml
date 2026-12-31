@@ -14,6 +14,9 @@ importers:
       domhandler:
         specifier: ^6.0.1
         version: 6.0.1
+      eslint-scope:
+        specifier: ^9.1.2
+        version: 9.1.2
       htm:
         specifier: ^3.1.1
         version: 3.1.1
@@ -23,6 +26,9 @@ importers:
       lightningcss:
         specifier: ^1.32.0
         version: 1.32.0
+      magic-string:
+        specifier: ^0.30.21
+        version: 0.30.21
       rrweb-cssom:
         specifier: ^0.8.0
         version: 0.8.0
@@ -66,9 +72,6 @@ importers:
       happy-dom:
         specifier: ^20.10.6
         version: 20.10.6
-      magic-string:
-        specifier: ^0.30.21
-        version: 0.30.21
       prettier:
         specifier: ^3.8.5
         version: 3.8.5
@@ -121,6 +124,9 @@ importers:
       '@types/estree-jsx':
         specifier: ^1.0.5
         version: 1.0.5
+      '@types/node':
+        specifier: ^26.0.1
+        version: 26.0.1
       '@wooorm/starry-night':
         specifier: ^3.10.0
         version: 3.10.0
@@ -150,7 +156,7 @@ importers:
         version: 1.9.14
       svelte:
         specifier: ^5.56.4
-        version: 5.56.9
+        version: 5.56.9(@typescript-eslint/types@8.62.0)
       terser:
         specifier: ^5.48.0
         version: 5.48.0
@@ -3124,9 +3130,11 @@ snapshots:
     dependencies:
       estraverse: 5.3.0
 
-  esrap@2.3.4:
+  esrap@2.3.4(@typescript-eslint/types@8.62.0):
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
+    optionalDependencies:
+      '@typescript-eslint/types': 8.62.0
 
   esrecurse@4.3.0:
     dependencies:
@@ -4084,7 +4092,7 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  svelte@5.56.9:
+  svelte@5.56.9(@typescript-eslint/types@8.62.0):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/sourcemap-codec': 1.5.5
@@ -4097,7 +4105,7 @@ snapshots:
       clsx: 2.1.1
       devalue: 5.9.0
       esm-env: 1.2.2
-      esrap: 2.3.4
+      esrap: 2.3.4(@typescript-eslint/types@8.62.0)
       is-reference: 3.0.3
       locate-character: 3.0.0
       magic-string: 0.30.21

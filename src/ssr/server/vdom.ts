@@ -329,6 +329,12 @@ interface ComponentData {
 	_state?: SerializedVal;
 }
 
+export interface LoadError {
+	/// name of the component function
+	component: string;
+	error: unknown;
+}
+
 export let newVDom = () => {
 	let identCount = 0;
 
@@ -357,6 +363,8 @@ export let newVDom = () => {
 	};
 
 	let promises: (Promise<any> | any)[] = [];
+	let scopes: Record<string, SsrComponentKey> = {};
+	let loadErrors: LoadError[] = [];
 
 	let order: (SsrComponentKey | SsrMapAsyncKey)[] = [];
 	let record = <T>(
@@ -414,6 +422,8 @@ export let newVDom = () => {
 		cxMap,
 		objectMap,
 		order,
+		scopes,
+		loadErrors,
 
 		mapAsyncHandler,
 
@@ -449,7 +459,7 @@ export let newVDom = () => {
 		(_cx, result) => {
 			promises.push(result);
 		},
-		(lifecycle, _init, _state, cx, parent) => {
+		(lifecycle, init, _state, cx, parent) => {
 			let parentData = getCx(parent);
 			if (lifecycle == DomComponentState.BeforeComponentInit) {
 				let keyRoot = parentData._key ? parentData._key + "." : "";
@@ -468,17 +478,26 @@ export let newVDom = () => {
 				cx.mount = undefined;
 				let load = cx.load;
 				if (load) {
-					cx.load = () =>
-						record(
+					cx.load = () => {
+						cx.load = load;
+						return record(
 							data._key,
-							load().then((x) => {
-								data._state = serializeVal(objectMap, x);
-								return x;
-							})
+							load().then(
+								(x) => {
+									data._state = serializeVal(objectMap, x);
+									return x;
+								},
+								(error) => {
+									loadErrors.push({ component: init.name, error });
+									throw error;
+								}
+							)
 						);
+					};
 				}
 			}
 		},
 		() => true,
+		(id, cx) => (scopes[id] = getCx(cx)._key),
 	] as const satisfies DomImpl;
 };

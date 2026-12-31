@@ -114,11 +114,10 @@ ssrTest("arrays, maps and sets round-trip", async () => {
 });
 
 ssrTest("[NO_CHANGE] opts a load patch out of serialization", async () => {
-	let side = "server";
 	let App = function (this: any) {
 		this.cx.load = async () => ({
 			[NO_CHANGE]: true,
-			secret: side + " must not ship",
+			secret: "must not ship",
 			alsoSecret: { token: "nope" },
 		});
 		return jsx("main", {});
@@ -133,15 +132,6 @@ ssrTest("[NO_CHANGE] opts a load patch out of serialization", async () => {
 	check("nested value did not leak").assertEq(
 		JSON.stringify(r.payload).includes("nope"),
 		false
-	);
-
-	// with no entry in the payload the client has to run its own load
-	let win = mountDocument(r);
-	side = "client";
-	let root: any = await hydrateIn(win, App);
-	check("client loaded its own").assertEq(
-		root.$.state.secret,
-		"client must not ship"
 	);
 });
 

@@ -111,6 +111,8 @@ export type DomLifecycleCallback = <T extends Component<any, any>>(
 	loaded?: Promise<void>
 ) => Promise<void> | void;
 
+export type DomScopeCallback = <T extends Component<any, any>>(id: string, cx: ComponentContext<T>) => void;
+
 export type DomImpl = [
 	document: DomDocument,
 	Node: DomNodeClass,
@@ -129,6 +131,7 @@ export type DomImpl = [
 	lifecycle?: DomLifecycleCallback,
 	component?: DomComponentCallback,
 	skipSvgReparse?: (el: DomElement) => boolean,
+	scope?: DomScopeCallback,
 ];
 
 let defaultDom: DomImpl = [

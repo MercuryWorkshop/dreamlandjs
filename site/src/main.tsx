@@ -1,11 +1,5 @@
-import {
-	ComponentInstance,
-	stateProxy,
-	FC,
-	css,
-	ComponentContext,
-} from "dreamland/core";
-import { Route, router, Router, RouterState } from "dreamland/router";
+import { FC, css, ComponentContext } from "dreamland/core";
+import { Route, Router, RouterState } from "dreamland/router";
 import { jsx } from "dreamland/jsx-runtime";
 import { docComponents } from "./docs";
 import { DocsLayout } from "./pages/docs";

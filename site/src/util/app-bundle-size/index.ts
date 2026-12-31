@@ -11,8 +11,9 @@ import { minify } from "terser";
 
 import { computeBundleSize, type BundleSize } from "../compression.ts";
 
+// relative to the site root, this gets bundled into dist/server
 let read = (path: string) =>
-	readFile(resolve(import.meta.dirname, path), "utf-8");
+	readFile(resolve("src/util/app-bundle-size", path), "utf-8");
 
 // solid's jsx compiles to cloned templates, so bundling it with a generic jsx
 // runtime (or solid-js/h) would measure a solid nobody actually ships
@@ -71,7 +72,7 @@ export async function buildFramework(framework: Framework): Promise<string> {
 	let built = await build({
 		stdin: {
 			contents: await framework.input(),
-			resolveDir: resolve(import.meta.dirname, "../../"),
+			resolveDir: resolve("."),
 			loader: "tsx",
 		},
 		jsx: framework.jsxImportSource ? "automatic" : undefined,
@@ -108,8 +109,8 @@ export interface AppBundleSize extends BundleSize {
 	name: string;
 }
 
-export default async function (): Promise<AppBundleSize[]> {
-	return await Promise.all(
+let measure = (): Promise<AppBundleSize[]> =>
+	Promise.all(
 		frameworks.map(async (framework) => ({
 			name: framework.name,
 			...(await computeBundleSize(
@@ -117,4 +118,7 @@ export default async function (): Promise<AppBundleSize[]> {
 			)),
 		}))
 	);
-}
+
+// loads run on every render, so only measure once
+let sizes: Promise<AppBundleSize[]> | undefined;
+export default () => (sizes ||= measure());

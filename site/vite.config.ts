@@ -1,5 +1,5 @@
 import { defineConfig } from "vite";
-import { devSsr, cssMinifier } from "dreamland/vite";
+import { ssr, cssMinifier } from "dreamland/vite";
 
 // @ts-expect-error @types import needed
 import type { Node } from "@types/estree-jsx";
@@ -14,14 +14,12 @@ import { matter } from "vfile-matter";
 
 import { readFile } from "node:fs/promises";
 
-import computeAppBundleSize from "./util/app-bundle-size/index.ts";
-import { getFrameworkInfo } from "./util/framework-info.ts";
-
-let appBundleSize =
-	"export default" + JSON.stringify(await computeAppBundleSize());
-let frameworkInfo = Object.entries(await getFrameworkInfo())
-	.map((x) => `export let ${x[0]} = ${JSON.stringify(x[1])};`)
-	.join("\n");
+let { version } = JSON.parse(
+	await readFile(
+		new URL("./node_modules/dreamland/package.json", import.meta.url),
+		"utf-8"
+	)
+);
 
 function recmaUseThis() {
 	return (tree: any) => {
@@ -94,6 +92,7 @@ async function compileMdx(content: string, name?: string) {
 }
 
 export default defineConfig({
+	define: { __DREAMLAND_VERSION__: JSON.stringify(version) },
 	build: {
 		chunkSizeWarningLimit: Infinity,
 		rolldownOptions: {
@@ -127,7 +126,7 @@ export default defineConfig({
 		cssMinifier({
 			include: ["src/**/*.tsx"],
 		}),
-		devSsr({
+		ssr({
 			entry: "/src/main-server.ts",
 		}),
 		mdx(mdxConfig()),
@@ -151,28 +150,6 @@ export default defineConfig({
 			},
 		},
 		{
-			name: "dl-framework-bundle",
-			enforce: "pre",
-			resolveId: {
-				filter: {
-					/* @ts-expect-error regexp.escape */
-					id: new RegExp(RegExp.escape("dl:frameworks")),
-				},
-				handler() {
-					return "\0dl:frameworks";
-				},
-			},
-			load: {
-				filter: {
-					/* @ts-expect-error regexp.escape */
-					id: new RegExp(RegExp.escape("\0dl:frameworks")),
-				},
-				handler() {
-					return appBundleSize;
-				},
-			},
-		},
-		{
 			name: "dl-examples",
 			enforce: "pre",
 			load: {
@@ -187,30 +164,6 @@ export default defineConfig({
 
 						${await compileMdx("```tsx\n" + file + "\n```", "Code")}
 					`;
-				},
-			},
-		},
-		{
-			name: "dl-bundle",
-			enforce: "pre",
-			resolveId: {
-				filter: {
-					/* @ts-expect-error regexp.escape */ id: new RegExp(
-						RegExp.escape("dl:bundle")
-					),
-				},
-				handler() {
-					return "\0dl:bundle";
-				},
-			},
-			load: {
-				filter: {
-					/* @ts-expect-error regexp.escape */ id: new RegExp(
-						RegExp.escape("\0dl:bundle")
-					),
-				},
-				handler() {
-					return frameworkInfo;
 				},
 			},
 		},

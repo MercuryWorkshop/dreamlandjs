@@ -1,3 +1,4 @@
+import { render } from "../../dist/ssr.server.js";
 import { check } from "../harness.ts";
 import { jsx, createState } from "../../dist/core.js";
 import {
@@ -72,35 +73,6 @@ ssrTest("the load patch reaches the dom on both sides", async () => {
 		"<main><!--[-->loaded</main>"
 	);
 	check("client agrees").assertEq(norm(r.client), norm(r.body));
-});
-
-ssrTest("a load that rejects on the server runs on the client", async () => {
-	let mk = (side: string, calls: string[]) =>
-		function (this: any) {
-			this.text = "default";
-			this.cx.load = async () => {
-				calls.push("load");
-				if (side === "server") throw new Error("no such api here");
-				return { text: "client only" };
-			};
-			this.cx.mount = () => void calls.push("mount " + this.text);
-			return jsx("main", { children: use(this.text) });
-		};
-
-	let calls: string[] = [];
-	let r = await roundTrip(mk("server", []), mk("client", calls));
-	await sleep(0);
-
-	check("server kept the default").assertEq(r.body.includes("default"), true);
-	check("nothing shipped").assertDeepEq(r.payload.d, {});
-	check("client loaded, then mounted").assertDeepEq(calls, [
-		"load",
-		"mount client only",
-	]);
-	check("client value reached the dom").assertEq(
-		r.win.document.body.firstElementChild!.textContent,
-		"client only"
-	);
 });
 
 ssrTest("structural updates during hydration reach the dom", async () => {
@@ -216,4 +188,26 @@ ssrTest("state shared across components hydrates once", async () => {
 		spans.every((s) => s.textContent === "2"),
 		true
 	);
+});
+
+ssrTest("failed loads are reported by render", async () => {
+	let error = new Error("db is down");
+	let Broken = function Broken(this: any) {
+		this.text = "default";
+		this.cx.load = async () => {
+			throw error;
+		};
+		return jsx("p", { children: use(this.text) });
+	};
+	let Fine = function (this: any) {
+		this.cx.load = async () => ({ text: "loaded" });
+		return jsx("p", { children: use(this.text) });
+	};
+	let App = () => jsx("main", { children: [jsx(Broken, {}), jsx(Fine, {})] });
+
+	let { loadErrors, stateData } = await render(() => jsx(App as any, {}));
+	check("one error").assertEq(loadErrors.length, 1);
+	check("component").assertEq(loadErrors[0].component, "Broken");
+	check("error").assertEq(loadErrors[0].error, error);
+	check("other loads still ship").assertEq(Object.keys(stateData.d).length, 1);
 });

@@ -4,12 +4,11 @@ import {
 } from "domhandler";
 import {
 	setDomImpl,
-	DomImpl,
 	domImpl,
 	mapAsyncHook,
 	setMapAsyncHook,
 } from "dreamland/core";
-import { Comment, Element, newVDom, Node, Text } from "./vdom";
+import { Comment, Element, LoadError, newVDom, Node, Text } from "./vdom";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
 	CommentInfo,
@@ -17,16 +16,21 @@ import {
 	SSR_DATA,
 	SsrData,
 	SsrElementKey,
+	SsrStateData,
 	TextInfo,
 } from "../common/definitions";
 import { bakeSerializedValues } from "../common/serialize";
 
 export { newVDom as __unstable_newVdom };
+export type { LoadError };
 
 export interface RenderedComponent {
 	head: DomHandlerElement[];
 	data: DomHandlerElement;
+	stateData: SsrStateData;
 	component: DomHandlerElement;
+	/// loads that rejected. their components were rendered with default state
+	loadErrors: LoadError[];
 }
 
 let storage = new AsyncLocalStorage<ReturnType<typeof newVDom>>();
@@ -118,12 +122,16 @@ export async function render(
 	walk(root);
 	head.map(walk);
 
-	let dataobj = {
+	let statedataobj = {
 		k: keys,
 		p: prims,
 		r: refs,
 		d: states,
 		o: vdom[0].order,
+		s: vdom[0].scopes,
+	} satisfies SsrStateData;
+	let dataobj = {
+		...statedataobj,
 
 		t: textMap,
 		c: commentMap,
@@ -149,6 +157,8 @@ export async function render(
 	return {
 		head: [...head, ...styles].map((x) => x.toStandard()),
 		data,
+		stateData: statedataobj,
 		component: root.toStandard(),
+		loadErrors: vdom[0].loadErrors,
 	};
 }
