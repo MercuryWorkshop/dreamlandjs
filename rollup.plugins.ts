@@ -541,11 +541,17 @@ export const stringHoister = () => {
 	};
 };
 
-export const globalHoister = (patterns: string[]) => {
+export const globalHoister = (patterns: string[], blacklist: string[] = []) => {
 	// Sort so compound accesses (e.g. Object.assign) come before their simple
 	// base identifiers (e.g. Object). This ensures the compound form gets
 	// priority during replacement and is not partially matched by the simple one.
-	const sortedPatterns = [...patterns].sort((a, b) => {
+	// Blacklisting a global also covers compound accesses on it, since hoisting
+	// those would still evaluate the base identifier.
+	const allowed = patterns.filter(
+		(x) => !blacklist.some((y) => x === y || x.startsWith(y + "."))
+	);
+
+	const sortedPatterns = allowed.sort((a, b) => {
 		const aDot = a.includes(".");
 		const bDot = b.includes(".");
 		if (aDot && !bDot) return -1;

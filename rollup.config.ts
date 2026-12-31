@@ -54,6 +54,7 @@ interface CommonConfig {
 	runTerser: boolean;
 	unsafe: boolean;
 	hoist: boolean;
+	hoistBlacklist?: string[];
 }
 
 function common({
@@ -62,6 +63,7 @@ function common({
 	runTerser,
 	unsafe,
 	hoist,
+	hoistBlacklist,
 }: CommonConfig) {
 	let tsconfig = import.meta.dirname + "/tsconfig.json";
 	if (fs.existsSync(typeRoot + "/tsconfig.json")) {
@@ -86,7 +88,7 @@ function common({
 		...(hoist
 			? [
 					defaultParamFolder(),
-					globalHoister(HOISTS),
+					globalHoister(HOISTS, hoistBlacklist),
 					propertyHoister(),
 					stringHoister(),
 					instanceofHoister(),
@@ -157,6 +159,8 @@ interface CfgOptions {
 	visualize?: boolean;
 	minify?: boolean;
 	hoist?: boolean;
+	/** globals the hoister must leave in place, e.g. ones missing during SSR */
+	hoistBlacklist?: string[];
 	unsafeTerser?: boolean;
 	external?: string[] | true;
 	bundled?: string[];
@@ -170,6 +174,7 @@ const cfg = ({
 	visualize,
 	minify,
 	hoist,
+	hoistBlacklist,
 	unsafeTerser: unsafe,
 	external: extraExternal,
 	bundled,
@@ -218,6 +223,7 @@ const cfg = ({
 					visualizerPath: visualize && !DEV ? output : undefined,
 					unsafe,
 					hoist,
+					hoistBlacklist,
 				}),
 				...plugins,
 			],
@@ -311,6 +317,8 @@ const configs = () => {
 			output: "router",
 			visualize: true,
 			hoist: true,
+			// doesn't exist during SSR, so it can't be read at module scope
+			hoistBlacklist: ["location"],
 		}),
 		...cfg({ input: ["src/motion"], output: "motion" }),
 		...cfg({

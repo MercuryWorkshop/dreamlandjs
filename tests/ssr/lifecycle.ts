@@ -1,214 +1,184 @@
+import { render } from "../../dist/ssr.server.js";
 import { check } from "../harness.ts";
 import { jsx, createState } from "../../dist/core.js";
 import {
 	ssrTest,
 	roundTrip,
 	serverRender,
-	mountDocument,
-	hydrateIn,
+	norm,
+	shape,
+	sleep,
 } from "./harness.ts";
 
-// cx.init runs on both sides, cx.mount only in the browser. Anything init does
-// after an await is the interesting case: the server applies it before
-// serializing, so the client has to end up in the same place.
+// cx.load runs on the server and its patch is shipped to the client, which
+// applies it instead of running the load again. cx.mount only runs in the
+// browser, once the whole tree has hydrated.
 
-ssrTest("init runs on the server, mount does not", async () => {
+ssrTest("load runs on the server, mount does not", async () => {
 	let calls: string[] = [];
 	let App = function (this: any) {
-		this.cx.init = () => void calls.push("init");
+		this.cx.load = async () => {
+			calls.push("load");
+			return {};
+		};
 		this.cx.mount = () => void calls.push("mount");
 		return jsx("main", {});
 	};
 
 	await serverRender(App);
-	check("init ran").assertEq(calls.includes("init"), true);
-	check("mount did not").assertEq(calls.includes("mount"), false);
+	check("only load ran").assertDeepEq(calls, ["load"]);
 });
 
-ssrTest("mount runs once on the client, after hydration", async () => {
+ssrTest("a shipped load is not rerun, and mount sees the result", async () => {
 	let calls: string[] = [];
-	let rootAtMount: any;
+	let rootAtMount: any, valueAtMount: any;
 	let App = function (this: any) {
-		this.cx.init = () => void calls.push("init");
+		this.cx.load = async () => {
+			calls.push("load");
+			return { value: "loaded" };
+		};
 		this.cx.mount = () => {
 			calls.push("mount");
 			rootAtMount = this.root;
+			valueAtMount = this.value;
 		};
 		return jsx("main", { children: jsx("p", { children: "x" }) });
 	};
 
 	let r = await roundTrip(App);
+	await sleep(0);
 
-	// init on the server, then init + mount on the client
-	check("call sequence").assertDeepEq(calls, ["init", "init", "mount"]);
+	// load on the server, mount on the client
+	check("call sequence").assertDeepEq(calls, ["load", "mount"]);
 	check("mount saw the adopted root").assertEq(
 		rootAtMount,
 		r.win.document.body.firstElementChild
 	);
+	check("mount saw the loaded state").assertEq(valueAtMount, "loaded");
 });
 
-ssrTest("synchronous init state reaches the client dom", async () => {
-	let App = function (this: any) {
-		this.text = "default";
-		this.cx.init = () => {
-			this.text = "from init";
+ssrTest("jsx created in mount does not consume server ids", async () => {
+	let Late = function (this: any) {
+		this.cx.mount = () => {
+			this.root.append(jsx("span", { children: "late" }));
 		};
-		return jsx("main", { children: use(this.text) });
+		return jsx("p", { children: "first" });
 	};
-
-	let r = await roundTrip(App);
-	check("server rendered the init value").assertEq(
-		r.body.includes("from init"),
-		true
-	);
-	check("client agrees").assertEq(
-		r.win.document.body.firstElementChild!.textContent,
-		"from init"
-	);
-});
-
-ssrTest("state written after an await in init round-trips", async () => {
-	// both sides compute the same value, so this only proves the plain text
-	// update path survives hydration -- mapChild mutates Text data before the
-	// owned(parent) guard, so scalar changes are not suppressed
-	let App = function (this: any) {
-		this.text = "default";
-		this.cx.init = async () => {
-			await Promise.resolve();
-			this.text = "after await";
-		};
-		return jsx("main", { children: use(this.text) });
-	};
-
-	let r = await roundTrip(App);
-	check("server rendered the awaited value").assertEq(
-		r.body.includes("after await"),
-		true
-	);
-	check("client agrees").assertEq(
-		r.win.document.body.firstElementChild!.textContent,
-		"after await"
-	);
-});
-
-ssrTest(
-	"KNOWN BUG: hydration does not clobber client-only init state",
-	async () => {
-		// hydrateCx for a server-rendered root is deferred to the very end of
-		// hydrate(), after the init drain. so anything init could only compute in
-		// the browser -- matchMedia, localStorage, a client-side fetch -- is
-		// overwritten by whatever the server serialized.
-		let client = false;
-		let App = function (this: any) {
-			this.text = "default";
-			this.cx.init = async () => {
-				await Promise.resolve();
-				if (client) this.text = "client only";
-			};
-			return jsx("main", { children: use(this.text) });
-		};
-
-		let r = await serverRender(App);
-		check("server kept the default").assertEq(r.body.includes("default"), true);
-
-		let win = mountDocument(r);
-		client = true;
-		await hydrateIn(win, App);
-
-		check("client-only value survived").assertEq(
-			win.document.body.firstElementChild!.textContent,
-			"client only"
-		);
-	}
-);
-
-ssrTest("KNOWN BUG: structural updates during init reach the dom", async () => {
-	// the list lives outside component state, so hydrateCx never touches it.
-	// growing it during the init drain should insert a node, but mapChild's
-	// insert/remove pass is behind the owned(parent) guard and is skipped.
-	let state = createState({ items: ["a"] });
-	let client = false;
-	let App = function (this: any) {
-		this.cx.init = async () => {
-			await Promise.resolve();
-			if (client) state.items = ["a", "b"];
-		};
-		return jsx("ul", {
-			children: use(state.items).mapEach((x: string) =>
-				jsx("li", { children: x })
-			),
+	let App = function () {
+		return jsx("main", {
+			children: [jsx(Late, {}), jsx("footer", { children: "last" })],
 		});
 	};
 
-	let r = await serverRender(App);
-	let win = mountDocument(r);
-	client = true;
-	await hydrateIn(win, App);
+	let r = await roundTrip(App);
+	await sleep(0);
 
+	check("client matches server plus mount").assertEq(
+		norm(r.client),
+		"<main><p>first<span>late</span></p><footer>last</footer></main>"
+	);
+});
+
+ssrTest("the load patch reaches the dom on both sides", async () => {
+	let App = function (this: any) {
+		this.text = "default";
+		this.cx.load = async () => {
+			await Promise.resolve();
+			return { text: "loaded" };
+		};
+		return jsx("main", { children: use(this.text) });
+	};
+
+	let r = await roundTrip(App);
+	check("server rendered the loaded value").assertEq(
+		norm(r.body),
+		"<main><!--[-->loaded</main>"
+	);
+	check("client agrees").assertEq(norm(r.client), norm(r.body));
+});
+
+ssrTest("structural updates during hydration reach the dom", async () => {
+	// mapAsync results are not shipped, so the client can legitimately come back
+	// with more than the server had. the extra node has to be inserted
+	let mk = (items: string[]) =>
+		function (this: any) {
+			this.key = 1;
+			return jsx("ul", {
+				children: use(this.key)
+					.mapAsync(async () => items)
+					.map((x) => x?.map((x) => jsx("li", { children: x }))),
+			});
+		};
+
+	let r = await roundTrip(mk(["a"]), mk(["a", "b"]));
 	check("second item was inserted").assertEq(
-		win.document.querySelectorAll("li").length,
-		2
+		norm(r.client),
+		"<ul><!--[--><li>a</li><li>b</li></ul>"
 	);
 });
 
 ssrTest(
-	"KNOWN BUG: a pointer child that changes type during init leaks no nodes",
+	"a pointer child that changes type while loading leaks no nodes",
 	async () => {
-		// this.el starts null, so mapChild mounts a placeholder comment. the server
-		// swaps it for the <b> and removes the placeholder, which makes the
-		// placeholder a pruned id with no payload entry. the client cannot find it,
-		// creates a fresh comment, inserts it via _jsx's mount loop -- and the
-		// removal that would clean it up is suppressed by the owned(parent) guard.
+		// the value starts undefined, so mapChild mounts a placeholder comment. the
+		// server swaps it for the <b> and removes the placeholder, so the client
+		// cannot find one to adopt and creates its own -- which has to be gone again
+		// once the <b> is adopted
 		let App = function (this: any) {
-			this.el = null;
-			this.cx.init = async () => {
-				await Promise.resolve();
-				this.el = jsx("b", { children: "late" });
-			};
-			return jsx("section", { children: [use(this.el), jsx("hr", {})] });
+			this.key = 1;
+			return jsx("section", {
+				children: [
+					use(this.key)
+						.mapAsync(async () => "late")
+						.map((x) => x && jsx("b", { children: x })),
+					jsx("hr", {}),
+				],
+			});
 		};
 
 		let r = await roundTrip(App);
-		let section = r.win.document.body.firstElementChild!;
 
 		check("server settled correctly").assertEq(
-			r.body.replace(/ dlssri="\d+"/g, ""),
+			norm(r.body),
 			"<section><!--[--><b>late</b><hr></section>"
 		);
 		check("client has no extra placeholder").assertEq(
-			[...section.childNodes].filter((n: any) => n.nodeType === 8).length,
-			1
+			shape(r.win.document.body.firstElementChild),
+			"!,<b>,<hr>"
 		);
 		check("client markup matches server").assertEq(
-			r.client.replace(/ dlssri="\d+"/g, ""),
-			r.body.replace(/ dlssri="\d+"/g, "")
+			norm(r.client),
+			norm(r.body)
 		);
 	}
 );
 
-ssrTest("async init is awaited before render resolves", async () => {
+ssrTest("async load is awaited before render resolves", async () => {
 	let App = function (this: any) {
 		this.text = "pending";
-		this.cx.init = async () => {
-			await new Promise((r) => setTimeout(r, 5));
-			this.text = "resolved";
+		this.cx.load = async () => {
+			await sleep(5);
+			return { text: "resolved" };
 		};
 		return jsx("main", { children: use(this.text) });
 	};
 
 	let r = await serverRender(App);
-	check("render waited for init").assertEq(r.body.includes("resolved"), true);
+	check("render waited for load").assertEq(r.body.includes("resolved"), true);
 	check("no pending value left behind").assertEq(
 		r.body.includes("pending"),
 		false
 	);
 });
 
-ssrTest("nested component init ordering is depth-first", async () => {
+ssrTest("nested component load ordering is depth-first", async () => {
 	let order: string[] = [];
 	let mk = (name: string, children?: () => any) =>
 		function (this: any) {
-			this.cx.init = () => void order.push(name);
+			this.cx.load = async () => {
+				order.push(name);
+				return {};
+			};
 			return jsx("div", { children: children?.() });
 		};
 	let Child = mk("child");
@@ -240,4 +210,26 @@ ssrTest("state shared across components hydrates once", async () => {
 		spans.every((s) => s.textContent === "2"),
 		true
 	);
+});
+
+ssrTest("failed loads are reported by render", async () => {
+	let error = new Error("db is down");
+	let Broken = function Broken(this: any) {
+		this.text = "default";
+		this.cx.load = async () => {
+			throw error;
+		};
+		return jsx("p", { children: use(this.text) });
+	};
+	let Fine = function (this: any) {
+		this.cx.load = async () => ({ text: "loaded" });
+		return jsx("p", { children: use(this.text) });
+	};
+	let App = () => jsx("main", { children: [jsx(Broken, {}), jsx(Fine, {})] });
+
+	let { loadErrors, stateData } = await render(() => jsx(App as any, {}));
+	check("one error").assertEq(loadErrors.length, 1);
+	check("component").assertEq(loadErrors[0].component, "Broken");
+	check("error").assertEq(loadErrors[0].error, error);
+	check("other loads still ship").assertEq(Object.keys(stateData.d).length, 1);
 });

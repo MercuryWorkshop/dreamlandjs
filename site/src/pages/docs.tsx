@@ -95,9 +95,8 @@ Sidebar.style = css`
 		content: "";
 
 		background: var(--bg-2);
-		border: 1.5px solid var(--border-2);
-		border-top: 0px;
-		border-right: 0px;
+		border-left: 1.5px solid var(--border-2);
+		border-bottom: 1.5px solid var(--border-2);
 
 		transform: translate(50%, -50%) rotate(45deg);
 

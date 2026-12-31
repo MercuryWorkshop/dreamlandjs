@@ -1,9 +1,6 @@
 import { css, type FC, type ComponentChild, NO_CHANGE } from "dreamland/core";
 import normal from "./logo/normal.svg";
 
-// @ts-expect-error dl:bundle doesn't have types
-import { version } from "dl:bundle";
-
 export function ExternalLink(
 	this: FC<{
 		href: string;
@@ -48,7 +45,9 @@ export function Hero(this: FC<{ version?: boolean }>) {
 			<img src={normal} alt="dreamland logo" width="400" height="400" />
 			<span>dreamland</span>
 
-			{this.version ? <div class="version">v{version}</div> : null}
+			{this.version ? (
+				<div class="version">v{__DREAMLAND_VERSION__}</div>
+			) : null}
 		</div>
 	);
 }

@@ -1,87 +1,60 @@
-import {
-	createState,
-	isStateful,
-	NO_CHANGE,
-	Stateful,
-	StatefulListener,
-	stateListen,
-	stateListenRemove,
-} from "dreamland/core";
+import { createState, isStateful, NO_CHANGE, Stateful } from "dreamland/core";
 
 export type PrimitiveVal = undefined | null | string | number | boolean;
 export type SerializedPrimitiveVal = null | string | number | boolean | [];
 
-const enum WatchedValType {
+const enum SerializedValType {
 	Primitive,
 	Ref,
 }
 
-const enum WatchedRefType {
+const enum SerializedRefType {
 	Object,
 	Array,
 	Set,
 	Map,
 }
 
-type WatchedRefData =
+type SerializedRefData =
 	| {
-			_type: WatchedRefType.Object;
+			_type: SerializedRefType.Object;
 			_stateful: boolean;
-			_val: [string, WatchedVal][];
+			_val: [string, SerializedVal][];
 	  }
-	| { _type: WatchedRefType.Array; _val: WatchedVal[] }
-	| { _type: WatchedRefType.Set; _val: WatchedVal[] }
-	| { _type: WatchedRefType.Map; _val: [WatchedVal, WatchedVal][] };
+	| { _type: SerializedRefType.Array; _val: SerializedVal[] }
+	| { _type: SerializedRefType.Set; _val: SerializedVal[] }
+	| { _type: SerializedRefType.Map; _val: [SerializedVal, SerializedVal][] };
 
-type WatchedRef = { _id: number; _data?: WatchedRefData };
-type WatchedVal =
-	| { _type: WatchedValType.Primitive; _val: PrimitiveVal }
-	| { _type: WatchedValType.Ref; _id: number };
-export type WatchedState = Map<string, [string[], WatchedVal]>;
-export type ObjectMap = Map<any, WatchedRef>;
+type SerializedRef = { _id: number; _data?: SerializedRefData };
+export type SerializedVal =
+	| { _type: SerializedValType.Primitive; _val: PrimitiveVal }
+	| { _type: SerializedValType.Ref; _id: number };
+export type ObjectMap = Map<any, SerializedRef>;
 
-type SerializedObjectVals = [number, SerializedVal][];
-type SerializedMapVals = [SerializedVal, SerializedVal][];
-type SerializedRef =
-	| [stateful: 0 | 1, ...vals: SerializedObjectVals] // Object
-	| [2, ...SerializedVal[]] // Array
-	| [3, ...SerializedMapVals] // Map
-	| [4, ...SerializedVal[]]; // Set
-type RefShell =
-	| [
-			Record<string, any> | Stateful<Record<string, any>>,
-			vals: SerializedObjectVals,
-	  ]
-	| [any[], SerializedVal[]]
-	| [Map<any, any>, SerializedMapVals]
-	| [Set<any>, SerializedVal[]];
-export type SerializedVal = number | SerializedRef; // positive ref to primstore, negative ref to refstore, or inline reference type
+type BakedObjectVals = [number, BakedVal][];
+type BakedMapVals = [BakedVal, BakedVal][];
+type BakedRef =
+	| [stateful: 0 | 1, ...vals: BakedObjectVals] // Object
+	| [2, ...BakedVal[]] // Array
+	| [3, ...BakedMapVals] // Map
+	| [4, ...BakedVal[]]; // Set
+type BakedRefShell =
+	| [Record<string, any> | Stateful<Record<string, any>>, vals: BakedObjectVals]
+	| [any[], BakedVal[]]
+	| [Map<any, any>, BakedMapVals]
+	| [Set<any>, BakedVal[]];
+export type BakedVal = number | BakedRef; // positive ref to primstore, negative ref to refstore, or inline reference type
 
 export type KeyStore = string[];
 export type PrimStore = SerializedPrimitiveVal[];
-export type RefStore = SerializedRef[];
-export type RefShellStore = RefShell[];
-export type SerializedState = [val: SerializedVal, last: number, ...number[]][];
+export type RefStore = BakedRef[];
+export type RefShellStore = BakedRefShell[];
 
-export let watchState = async (
-	state: Stateful<any>,
+export let serializeVal = (
 	objects: ObjectMap,
-	cb: () => Promise<any> | any
-): Promise<WatchedState> => {
-	let changes: WatchedState = new Map();
-
-	let states = new Map<Stateful<any>, StatefulListener>();
-	let watchState = (state: Stateful<any>, path: string[]) => {
-		let l: StatefulListener = (a, b) => listener(path, a, b);
-		if (!states.has(state) && !state[NO_CHANGE]) {
-			states.set(state, l);
-			stateListen(state, l);
-			for (let k in state)
-				if (isStateful(state[k])) watchState(state[k], [...path, k]);
-		}
-	};
-
-	let serialize = (val: unknown, set: Set<any>): WatchedVal | undefined => {
+	val: any
+): SerializedVal | undefined => {
+	let serialize = (val: unknown, set: Set<any>): SerializedVal | undefined => {
 		if (
 			typeof val == "string" ||
 			typeof val == "number" ||
@@ -89,34 +62,34 @@ export let watchState = async (
 			val === undefined ||
 			val === null
 		) {
-			return { _type: WatchedValType.Primitive, _val: val };
+			return { _type: SerializedValType.Primitive, _val: val };
 		} else {
-			let entry: WatchedRef;
+			let entry: SerializedRef;
 			let replace = !set.has(val);
 
 			if (objects.has(val)) entry = objects.get(val)!;
 			else {
-				objects.set(val, (entry = { _id: objects.size } as WatchedRef));
+				objects.set(val, (entry = { _id: objects.size } as SerializedRef));
 				replace = true;
 			}
 
 			set.add(val);
 			if (replace) {
-				let data: WatchedRefData;
+				let data: SerializedRefData;
 				if (val instanceof Array) {
 					data = {
-						_type: WatchedRefType.Array,
+						_type: SerializedRefType.Array,
 						_val: val.map(
 							(x) =>
 								serialize(x, set) || {
-									_type: WatchedValType.Primitive,
+									_type: SerializedValType.Primitive,
 									_val: undefined,
 								}
 						),
 					};
 				} else if (val instanceof Map) {
 					data = {
-						_type: WatchedRefType.Map,
+						_type: SerializedRefType.Map,
 						_val: [...val.entries()].flatMap(([k, v]) => {
 							let key = serialize(k, set);
 							let val = serialize(v, set);
@@ -126,7 +99,7 @@ export let watchState = async (
 					};
 				} else if (val instanceof Set) {
 					data = {
-						_type: WatchedRefType.Set,
+						_type: SerializedRefType.Set,
 						_val: [...val].flatMap((x) => {
 							let serialized = serialize(x, set);
 							if (serialized) return [serialized];
@@ -142,10 +115,10 @@ export let watchState = async (
 					for (let prop in val) {
 						let serialized = serialize((val as any)[prop], set);
 						if (serialized)
-							props.push([prop, serialized] as [string, WatchedVal]);
+							props.push([prop, serialized] as [string, SerializedVal]);
 					}
 					data = {
-						_type: WatchedRefType.Object,
+						_type: SerializedRefType.Object,
 						_stateful: isStateful(val),
 						_val: props,
 					};
@@ -163,32 +136,17 @@ export let watchState = async (
 				entry._data = data;
 			}
 
-			return { _type: WatchedValType.Ref, _id: entry._id };
+			return { _type: SerializedValType.Ref, _id: entry._id };
 		}
 	};
-	let listener = (path: string[], newValue: any, prop: string | symbol) => {
-		if (typeof prop != "string") return;
-		let newPath = [...path, prop];
-		if (isStateful(newValue)) watchState(newValue, newPath);
 
-		let serialized = serialize(newValue, new Set());
-		if (serialized) changes.set(JSON.stringify(newPath), [newPath, serialized]);
-	};
-
-	watchState(state, []);
-	try {
-		await cb();
-
-		return changes;
-	} finally {
-		states.forEach((a, b) => stateListenRemove(b, a));
-	}
+	return serialize(val, new Set());
 };
 
-export let serializeWatchedStates = (
+export let bakeSerializedValues = <StateKey extends PropertyKey>(
 	_objects: ObjectMap,
-	changes: [number, WatchedState][]
-): [KeyStore, PrimStore, RefStore, [number, SerializedState][]] => {
+	vals: (readonly [StateKey, SerializedVal])[]
+): [KeyStore, PrimStore, RefStore, (readonly [StateKey, BakedVal])[]] => {
 	let objects = new Map([..._objects].map((x) => [x[1]._id, x[1]]));
 
 	let keyCounts = new Map<string, number>();
@@ -197,8 +155,8 @@ export let serializeWatchedStates = (
 	let refq: number[] = [];
 	let inc = <T>(map: Map<T, number>, val: T) =>
 		map.set(val, (map.get(val) || 0) + 1);
-	let count = (val: WatchedVal) => {
-		if (val._type == WatchedValType.Primitive) {
+	let count = (val: SerializedVal) => {
+		if (val._type == SerializedValType.Primitive) {
 			inc(primCounts, val._val);
 		} else {
 			let n = refCounts.get(val._id) || 0;
@@ -206,26 +164,23 @@ export let serializeWatchedStates = (
 			if (!n) refq.push(val._id);
 		}
 	};
-	for (let [_, state] of changes) {
-		for (let [path, v] of state.values()) {
-			path.forEach((k) => inc(keyCounts, k));
-			count(v);
-		}
+	for (let [_, val] of vals) {
+		count(val);
 	}
 	while (refq.length) {
 		let ref = objects.get(refq.pop()!)!._data;
-		if (ref?._type === WatchedRefType.Object) {
+		if (ref?._type === SerializedRefType.Object) {
 			for (let [k, v] of ref._val) {
 				inc(keyCounts, k);
 				count(v);
 			}
-		} else if (ref?._type === WatchedRefType.Array) {
+		} else if (ref?._type === SerializedRefType.Array) {
 			ref._val.forEach((x) => {
 				if (x) count(x);
 			});
-		} else if (ref?._type === WatchedRefType.Set) {
+		} else if (ref?._type === SerializedRefType.Set) {
 			ref._val.forEach(count);
-		} else if (ref?._type === WatchedRefType.Map) {
+		} else if (ref?._type === SerializedRefType.Map) {
 			ref._val.forEach(([k, v]) => {
 				count(k);
 				count(v);
@@ -244,32 +199,31 @@ export let serializeWatchedStates = (
 	let prims = new Map(primStore.map((x, i) => [x, i]));
 	let refs = new Map(refStore.map((x, i) => [x, i]));
 
-	let convertRef = (val: WatchedRef): SerializedRef => {
+	let convertRef = (val: SerializedRef): BakedRef => {
 		let obj = objects.get(val._id)!._data;
-		if (obj?._type === WatchedRefType.Object) {
+		if (obj?._type === SerializedRefType.Object) {
 			return [
 				obj._stateful ? 1 : 0,
 				...obj._val.map(
-					([k, v]) => [keys.get(k)!, convertVal(v)] as [number, SerializedVal]
+					([k, v]) => [keys.get(k)!, convertVal(v)] as [number, BakedVal]
 				),
 			];
-		} else if (obj?._type === WatchedRefType.Array) {
+		} else if (obj?._type === SerializedRefType.Array) {
 			return [2, ...obj._val.map((x) => (x ? convertVal(x) : x))];
-		} else if (obj?._type === WatchedRefType.Map) {
+		} else if (obj?._type === SerializedRefType.Map) {
 			return [
 				3,
 				...obj._val.map(
-					([k, v]) =>
-						[convertVal(k), convertVal(v)] as [SerializedVal, SerializedVal]
+					([k, v]) => [convertVal(k), convertVal(v)] as [BakedVal, BakedVal]
 				),
 			];
-		} else if (obj?._type === WatchedRefType.Set) {
+		} else if (obj?._type === SerializedRefType.Set) {
 			return [4, ...obj._val.map((x) => convertVal(x))];
 		}
 		throw new Error("unreachable??");
 	};
-	let convertVal = (val: WatchedVal): SerializedVal => {
-		if (val._type === WatchedValType.Primitive) {
+	let convertVal = (val: SerializedVal): BakedVal => {
+		if (val._type === SerializedValType.Primitive) {
 			return prims.get(val._val)!;
 		} else {
 			if (refs.has(val._id)) {
@@ -284,23 +238,16 @@ export let serializeWatchedStates = (
 		keyStore,
 		primStore.map((x) => (x === undefined ? [] : x)),
 		refStore.map((x) => convertRef(objects.get(x)!)),
-		changes.map(([i, x]) => [
-			i,
-			[...x.values()].map(([path, val]) => {
-				let last = keys.get(path[path.length - 1]!)!;
-				let rest = path.slice(0, -1).map((x) => keys.get(x)!);
-				return [convertVal(val), last, ...rest];
-			}),
-		]),
+		vals.map(([i, x]) => [i, convertVal(x)]),
 	];
 };
 
-export let getStateApplier = (
+export let getValueDecoder = (
 	keyStore: KeyStore,
 	primStore: PrimStore,
 	refStore: RefStore
 ) => {
-	let shellFor = ([n, ...x]: SerializedRef): RefShell => {
+	let shellFor = ([n, ...x]: BakedRef): BakedRefShell => {
 		if (n < 2) return [n ? createState({}) : {}, x as any];
 		else if (n == 2) return [[], x as any];
 		else if (n == 3) return [new Map(), x as any];
@@ -309,27 +256,27 @@ export let getStateApplier = (
 			throw new Error("unreachable??");
 		}
 	};
-	let fill = ([shell, vals]: RefShell): any => {
+	let fill = ([shell, vals]: BakedRefShell): any => {
 		if (shell instanceof Array) {
-			(vals as any as SerializedVal[]).forEach((x) => {
+			(vals as any as BakedVal[]).forEach((x) => {
 				shell.push(hydrateVal(x));
 			});
 		} else if (shell instanceof Map) {
-			(vals as any as SerializedMapVals).forEach(([k, v]) => {
+			(vals as any as BakedMapVals).forEach(([k, v]) => {
 				shell.set(hydrateVal(k), hydrateVal(v));
 			});
 		} else if (shell instanceof Set) {
-			(vals as any as SerializedVal[]).forEach((x) => {
+			(vals as any as BakedVal[]).forEach((x) => {
 				shell.add(hydrateVal(x));
 			});
 		} else {
-			(vals as any as SerializedObjectVals).forEach(([k, v]) => {
+			(vals as any as BakedObjectVals).forEach(([k, v]) => {
 				shell[keyStore[k]] = hydrateVal(v);
 			});
 		}
 		return shell;
 	};
-	let hydrateVal = (val: SerializedVal): any => {
+	let hydrateVal = (val: BakedVal): any => {
 		if (val instanceof Array) {
 			return fill(shellFor(val));
 		} else if (val < 0) {
@@ -342,10 +289,5 @@ export let getStateApplier = (
 	let refs = refStore.map(shellFor);
 	refs.forEach(fill);
 
-	return (state: Stateful<any>, serialized: SerializedState) => {
-		for (let [val, last, ...path] of serialized) {
-			path.reduce((acc, x) => acc[keyStore[x]], state)[keyStore[last]] =
-				hydrateVal(val);
-		}
-	};
+	return hydrateVal;
 };

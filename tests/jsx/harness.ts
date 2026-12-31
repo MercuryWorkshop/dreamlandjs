@@ -52,8 +52,12 @@ async function runTest([dom, node, comment, text]: Dom, fn: TestFunction) {
 
 export let jsxTest: typeof test = (name, fn) => {
 	test(name, () => runTest(createSsrVdom(), fn), "dlssr-dom");
-	test(name, () => runTest(createHappyDom(), fn), "happy-dom");
+	clientTest(name, fn);
 };
+
+/** for what only a browser does: the ssr vdom never runs cx.mount */
+export let clientTest: typeof test = (name, fn) =>
+	test(name, () => runTest(createHappyDom(), fn), "happy-dom");
 
 // A pointer child renders as a single leading anchor comment followed by its
 // content; there is no closing marker. Arrays contribute no nodes of their own,

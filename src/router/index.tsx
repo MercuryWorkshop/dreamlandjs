@@ -7,6 +7,7 @@ import {
 	FC,
 	ComponentInstance,
 	NO_CHANGE,
+	domImpl,
 } from "dreamland/core";
 
 import { INTERNAL } from "./consts";
@@ -29,9 +30,10 @@ export interface RouterState {
 
 export type LayoutComponent = Component<{ routerState: RouterState }>;
 
-export type ShowElement =
-	| ComponentInstance<Component<{}, { routerParams: RouteParams }>>
-	| HTMLElement;
+export type ShowComponentInstance = ComponentInstance<
+	Component<{}, { routerParams: RouteParams }>
+>;
+export type ShowElement = ShowComponentInstance | HTMLElement;
 type _MaybePromiseShowEl = Promise<ShowElement> | ShowElement;
 export type ShowTarget = _MaybePromiseShowEl | (() => _MaybePromiseShowEl);
 
@@ -57,6 +59,7 @@ export function Route(
 		_layout: this.layout,
 		_cork: this.cork,
 		_children: normalizeChildren(this.children),
+		_showInstance: {},
 	} satisfies RouteInternal as any;
 }
 
@@ -66,7 +69,7 @@ interface RouteInternal {
 	_layoutInstance?: ComponentInstance<LayoutComponent>;
 	_cork?: boolean;
 	_show?: ShowTarget;
-	_showInstance?: ShowElement;
+	_showInstance: Record<string, ShowElement>;
 	_children: RouteInternal[];
 }
 let validateRoute = (route: RouteInternal) => {
@@ -92,12 +95,9 @@ let validateRoute = (route: RouteInternal) => {
 	}
 };
 
-function _isComponent<T extends Component<any, any>>(
+let isComponent = <T extends Component<any, any>>(
 	x: ComponentInstance<T> | HTMLElement
-): x is ComponentInstance<T> {
-	return (x as any).$;
-}
-let isComponent = _isComponent;
+): x is ComponentInstance<T> => (x as any).$;
 
 let matchRoute = (
 	segment: string,
@@ -176,13 +176,39 @@ type ReconcileRet = Disjoint<
 	{ _el: Promise<ShowElement> },
 	{ _layout: LayoutEl; _dep: Promise<LayoutEl> }
 > & { _late: () => Promise<void> | void };
+
+let beginNav: ((path: string) => () => Promise<void>) | undefined;
+/// where the ssr data for a path is served from
+// keep in sync with DATA_SUFFIX in dreamland/vite
+export let dataPath = (path: string) =>
+	(path.replace(/\/$/, "") || "/index") + ".data.json";
+let fetchNavData = async (path: string): Promise<any> => {
+	let res = await fetch(dataPath(path));
+	if (!res.ok) throw new Error("Failed to load data for " + path);
+	return res.json();
+};
+/// pass to hydrate() to fetch ssr data on navigation
+export let routerData =
+	<T,>(fetchData: (path: string) => Promise<T> = fetchNavData) =>
+	(begin: (data: Promise<T>) => () => Promise<void>) => {
+		beginNav = (path) => begin((async () => fetchData(path))());
+	};
+
 let _reconcile = (
 	_current: RouteInternal[],
 	path: string,
 	params: RouteParams,
-	initial: boolean
+	initial: boolean,
+	finishNav?: () => Promise<void>
 ): ReconcileRet => {
 	let current = _current.pop();
+	let depth = _current.length;
+	let scope = <T extends ShowElement>(instance: T, id: number | string): T => {
+		// `/docs` and `/docs/` share their data
+		if (isComponent(instance))
+			domImpl()[9]?.(path.replace(/\/$/, "") + "|" + id, instance.$);
+		return instance;
+	};
 	dev: {
 		if (!current) throw "unreachable";
 	}
@@ -192,17 +218,18 @@ let _reconcile = (
 				_el: (async () => {
 					let show = current._show!;
 					let instance =
-						current._showInstance ||
-						(await (typeof show == "function" ? show() : show));
+						current._showInstance[path] ||
+						scope(await (typeof show == "function" ? show() : show), "page");
 
 					if (isComponent(instance)) instance.$.state.routerParams = params;
-					current._showInstance = instance;
+					await finishNav?.();
+					current._showInstance[path] = instance;
 					return instance;
 				})(),
 				_late() {},
 			};
 		} else if (_current.length) {
-			ret = _reconcile(_current, path, params, initial);
+			ret = _reconcile(_current, path, params, initial, finishNav);
 		} else {
 			dev: {
 				throw new Error(`Unable to navigate, route had no show target`);
@@ -223,9 +250,12 @@ let _reconcile = (
 		} satisfies RouterState;
 		let instance =
 			current._layoutInstance ||
-			((
-				<current._layout routerState={state} />
-			) as ComponentInstance<LayoutComponent>);
+			scope(
+				(
+					<current._layout routerState={state} />
+				) as ComponentInstance<LayoutComponent>,
+				depth
+			);
 		let instanceState = instance.$.state;
 		let finish = (ret: ReconcileRet) =>
 			(ret._dep || ret._el)
@@ -291,12 +321,10 @@ export let router: ComponentState<typeof Router>;
 export function Router(
 	this: FC<
 		{
-			initial?: [path: string, origin: string] | [path: string] | [];
+			location?: [path: string, origin: string] | [path: string] | [];
 			children: HTMLElement | HTMLElement[];
 		},
 		{
-			el?: ShowElement;
-
 			navigate: (path: string) => Promise<string | undefined>;
 			ssgables: () => [string, string][];
 			[NO_CHANGE]: true;
@@ -305,18 +333,25 @@ export function Router(
 ) {
 	this[NO_CHANGE] = true;
 
-	let routes = { _children: normalizeChildren(this.children) };
+	let routes: RouteInternal = {
+		_children: normalizeChildren(this.children),
+		_showInstance: {},
+	};
 	dev: {
 		validateRoute(routes);
 	}
 
+	let latestPromise: ReturnType<typeof route>;
+	let mountedCb: () => void,
+		mounted = new Promise<void>((r) => (mountedCb = r));
 	let latestNavId = 0;
 	let route = async (
 		initial: boolean,
 		path = location.pathname,
 		origin = location.origin
 	) => {
-		let currentNavId = ++latestNavId;
+		let navId = ++latestNavId;
+
 		let realPath = new URL(path, origin).pathname;
 		if (realPath.endsWith(".html"))
 			realPath = realPath.slice(0, realPath.length - 5);
@@ -328,30 +363,56 @@ export function Router(
 			throw new Error("Failed to route to " + path);
 		}
 
-		let reconciled = _reconcile(
-			[...routePath].reverse(),
-			realPath,
-			params,
-			initial
-		);
-		let el;
+		let newLayouts = routePath.filter((x) => x._layout && !x._layoutInstance);
+		let finishNav =
+			newLayouts.length ||
+			routePath.some(
+				(x) => typeof x._show == "function" && !x._showInstance[realPath]
+			)
+				? beginNav?.(realPath)
+				: undefined;
 
-		if (reconciled?._el) el = await reconciled._el;
-		else if (reconciled?._layout) {
-			el = reconciled._layout;
-			await reconciled._dep;
+		let reconciled: ReconcileRet, el;
+		try {
+			reconciled = _reconcile(
+				[...routePath].reverse(),
+				realPath,
+				params,
+				initial,
+				finishNav
+			);
+
+			if (reconciled._el) el = await reconciled._el;
+			else {
+				el = reconciled._layout;
+				await reconciled._dep;
+			}
+		} finally {
+			finishNav?.().catch(() =>
+				newLayouts.forEach((x) => (x._layoutInstance = undefined))
+			);
 		}
 
-		if (currentNavId !== latestNavId) return [];
-		this.el = el;
-
-		return [this.el && realPath, reconciled?._late] as const;
+		return [
+			el,
+			realPath,
+			(async () => {
+				await mounted;
+				if (navId == latestNavId) await reconciled._late();
+			})(),
+		] as const;
 	};
 	this.navigate = async (path) => {
-		let [ret, late] = await route(false, path);
-		await late?.();
-		if (ret) history.pushState(null, "", ret);
-		return ret;
+		// navigating while hydrating would mix the new page into the initial one
+		await mounted;
+		this.location = [path];
+		return latestPromise!.then(async ([, ret, late]) => {
+			if (ret) {
+				await late;
+				history.pushState(null, "", ret);
+				return ret;
+			}
+		});
 	};
 
 	this.ssgables = () => {
@@ -376,27 +437,24 @@ export function Router(
 		return traverse("", routes);
 	};
 
-	let late: () => Promise<void> | void;
-	let ran: boolean | undefined;
-	this.cx.init = () => {
-		let [path, origin] = this.initial || [];
-		return route(true, path, origin).then(([_, _late]) => {
-			if (ran) _late?.();
-			else late = _late;
-		});
-	};
+	let notInitial = false;
+	let routed = use(this.location).mapAsync(
+		(location) =>
+			(latestPromise = route(
+				!notInitial && (notInitial = true),
+				...(location || [])
+			))
+	);
 
 	this.cx.mount = () => {
+		mountedCb();
 		addEventListener("popstate", () => {
-			route(false).then(([_, late]) => late?.());
+			this.location = [];
 		});
-		let ret = late?.();
-		ran = true;
-		return ret;
 	};
 
 	// eslint-disable-next-line @typescript-eslint/no-this-alias
 	router = this;
 
-	return <>{use(this.el)}</>;
+	return <>{routed.map((x) => x?.[0])}</>;
 }
