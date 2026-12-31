@@ -57,6 +57,28 @@ ssrTest("a shipped load is not rerun, and mount sees the result", async () => {
 	check("mount saw the loaded state").assertEq(valueAtMount, "loaded");
 });
 
+ssrTest("jsx created in mount does not consume server ids", async () => {
+	let Late = function (this: any) {
+		this.cx.mount = () => {
+			this.root.append(jsx("span", { children: "late" }));
+		};
+		return jsx("p", { children: "first" });
+	};
+	let App = function () {
+		return jsx("main", {
+			children: [jsx(Late, {}), jsx("footer", { children: "last" })],
+		});
+	};
+
+	let r = await roundTrip(App);
+	await sleep(0);
+
+	check("client matches server plus mount").assertEq(
+		norm(r.client),
+		"<main><p>first<span>late</span></p><footer>last</footer></main>"
+	);
+});
+
 ssrTest("the load patch reaches the dom on both sides", async () => {
 	let App = function (this: any) {
 		this.text = "default";

@@ -293,6 +293,7 @@ export let hydrate = async (
 	setMapAsyncHook(mapAsync);
 	setDomImpl(_old);
 	replay._end();
+	for (let el of ids.values()) el.removeAttribute(SSR_ID);
 	if (source) replay._listen(source, old);
 	hydratedCb!();
 

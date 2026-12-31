@@ -62,7 +62,7 @@ export class Node implements DomNode {
 	appendChild(node: Node) {
 		node.parent?.removeChild(node);
 		node.parent = this;
-		if (!this.childNodes.includes(node)) this.childNodes.push(node);
+		this.childNodes.push(node);
 		return node;
 	}
 	append(node: Node) {

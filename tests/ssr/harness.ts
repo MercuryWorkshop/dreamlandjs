@@ -139,7 +139,7 @@ export let roundTrip = async (
 	return { ...r, win, root, client: win.document.body.innerHTML };
 };
 
-// hydration deliberately leaves dlssri on the dom, so it is noise when comparing
+// the server markup carries dlssri attributes, which are noise when comparing
 // what the server sent against what the client ended up with
 export let norm = (html: string) => html.replace(/ dlssri="[^"]*"/g, "");
 
