@@ -36,15 +36,12 @@ let runLifecycle = (
 	cb?: () => Pointer<any> | any,
 	prev?: Pointer<any> | any
 ): Pointer<any> | any => {
+	let ret;
 	if (!cb) return prev;
-	let run = () => withCx(cx, cb);
-	if (stage === Lifecycle.Mount) {
-		// Returning true means the lifecycle callback is deferred
-		// and will be executed externally.
-		if (lifecycle(stage, cx, run, prev) === true) return prev;
-		return prev instanceof Promise ? prev.then(run) : run();
-	}
-	let ret = prev instanceof Promise ? prev.then(run) : run();
+	ret =
+		prev && prev instanceof Promise
+			? prev.then(() => withCx(cx, cb))
+			: withCx(cx, cb);
 	lifecycle(stage, cx, ret);
 	return ret;
 };

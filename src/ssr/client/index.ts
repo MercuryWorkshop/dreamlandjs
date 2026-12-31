@@ -164,15 +164,9 @@ export let hydrate = async (
 		},
 		(init, style) => style.getAttribute(SSR_DATA) || old[4](init, style),
 		adopted,
-		(stage, _cx, res, prev) => {
-			if (stage <= DomLifecycleState.Init) {
-				inits.push(res);
-				return;
-			}
-			// res is the mount callback we were asked to run; keep it for after
-			// hydration so it can't touch the DOM while indices are being matched
-			mounts.push(() => (prev instanceof Promise ? prev.then(res) : res()));
-			return true;
+		(stage, _cx, res) => {
+			if (stage <= DomLifecycleState.Init) inits.push(res);
+			else mounts.push(res);
 		},
 		(_init, state, cx) => {
 			if (cx) {
@@ -192,7 +186,7 @@ export let hydrate = async (
 	}
 	setDomImpl(_old);
 
-	await Promise.all(mounts.map((run) => run()));
+	await Promise.all(mounts);
 
 	return root;
 };

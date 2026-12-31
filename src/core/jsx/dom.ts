@@ -20,21 +20,11 @@ export type DomComponentCallback = <T extends Component<any, any>>(
 	state: ComponentState<T>,
 	cx?: ComponentContext<T>
 ) => void;
-
-/**
- * Lifecycle handler. For Load and Init, `result` is the value returned by the
- * lifecycle callback. For Mount, `result` is a function that runs the mount
- * callback, and `prev` is the value from the previous lifecycle stage.
- *
- * Return true from Mount to defer its callback; the caller (e.g. hydration)
- * is then responsible for running it later.
- */
 export type DomLifecycleCallback = <T extends Component<any, any>>(
 	state: DomLifecycleState,
 	cx: ComponentContext<T>,
-	result: any | Promise<any>,
-	prev?: any | Promise<any>
-) => boolean | void;
+	result: any | Promise<any>
+) => void;
 
 export type DomImpl = [
 	document: any,
