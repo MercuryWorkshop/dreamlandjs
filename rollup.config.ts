@@ -162,7 +162,6 @@ interface CfgOptions {
 	hoistBlacklist?: string[];
 	unsafeTerser?: boolean;
 	external?: string[] | true;
-	bundled?: string[];
 }
 
 const cfg = ({
@@ -176,7 +175,6 @@ const cfg = ({
 	hoistBlacklist,
 	unsafeTerser: unsafe,
 	external: extraExternal,
-	bundled,
 }: CfgOptions): RollupOptions[] => {
 	plugins ||= [];
 	defs ??= true;
@@ -201,15 +199,13 @@ const cfg = ({
 	);
 
 	const input = `${entry[0]}/${entry[1] || "index.ts"}`;
-	const bundledSet = new Set(bundled);
 	const external =
 		extraExternal === true
 			? (id: string) =>
 					id !== input &&
 					!id.startsWith(".") &&
 					!id.startsWith("/") &&
-					!id.startsWith("\0") &&
-					!bundledSet.has(id)
+					!id.startsWith("\0")
 			: ["dreamland/core", "dreamland/ssr/server", ...(extraExternal || [])];
 	const out: RollupOptions[] = [
 		{
@@ -277,31 +273,6 @@ const configs = () => {
 			input: ["src/ssr", "server/index.ts"],
 			output: "ssr.server",
 			external: true,
-			bundled: ["rrweb-cssom"],
-			plugins: [
-				{
-					name: "cssom-monkeypatch",
-					resolveId(source: string) {
-						if (source === "rrweb-cssom") {
-							return source;
-						}
-						return null;
-					},
-					load(source: string) {
-						if (source === "rrweb-cssom") {
-							let code = fs.readFileSync(
-								"node_modules/rrweb-cssom/build/CSSOM.js"
-							);
-							return `
-								let exports = {};
-								${code}
-								export { CSSOM };
-							`;
-						}
-						return null;
-					},
-				},
-			],
 			minify: false,
 			unsafeTerser: false,
 		}),

@@ -1,46 +1,16 @@
+// custom css rewriter v2 - opus 5.6
+
 // added to every component's root, determines start of scoped css scope
 export let CSS_COMPONENT = "dlc";
 
-// pseudo-classes that take a selector list as their argument. everything else --
-// :nth-child(2n+1), :nth-of-type(even), :dir(rtl), :lang(en) -- keeps its argument
-// verbatim, because rewriting inside those produces a selector the browser rejects,
-// and an unparseable selector makes it drop the whole rule.
+// everything a selector can hold that matters here, in order: an escape, a string,
+// a pseudo (with its opening paren), a run of separators, any other single char.
+// the trailing empty match closes off the last compound
 //
-// :host()/:host-context() are left out on purpose: components render into the light
-// dom, so a :host() rule never applies whether or not its argument is scoped. so is
-// the `of S` of :nth-child(An+B of S), which leaves S unscoped -- that only shifts
-// which siblings get counted, never which elements can match
-let SELECTOR_ARG = ["is", "where", "not", "has"];
-let IDENT = /[-\w\P{ASCII}]/u;
-// a run of these ends one compound selector and starts the next
-let SEPARATOR = /[\s>+~,]/;
-
-// index just past the `close` matching the bracket at `offset`, stepping over
-// nested pairs, strings and escapes. selectors reaching here come from CSSOM, so
-// they are already known to balance -- a truncated one consumes the remainder.
-//
-// split("") rather than [...text]: findIndex hands back an index into the array it
-// walked, and only splitting by code unit keeps that usable as a string offset. a
-// class name may hold astral characters (`.\u{1F600}` is a valid selector), and
-// iterating those by code point would slide every later index out from under us
-let matching = (
-	text: string,
-	offset: number,
-	close: string,
-	nesting = 0,
-	open = text[offset],
-	quote = "",
-	escape = false
-): number =>
-	text
-		.split("")
-		.findIndex(
-			(x, i) =>
-				i >= offset &&
-				(escape ? (escape = false) : x == "\\" ? !(escape = true) : true) &&
-				(quote = quote == x ? "" : quote || (/['"]/.test(x) ? x : "")) == "" &&
-				(nesting += x == open ? 1 : x == close ? -1 : 0) == 0
-		) + 1 || text.length;
+// the string body excludes a bare backslash so there is only one way to match an
+// escape -- otherwise an unterminated string backtracks exponentially
+let TOKEN =
+	/\\([\da-f]{1,6}\s?|.)|(["'])(\\.|[^\\])*?\2|::?[-\w\P{ASCII}]+\(?|[\s>+~,]+|.|$/gisu;
 
 // rewrites `sel` so that every compound selector in it also has to match `[tag]`.
 //
@@ -51,101 +21,75 @@ let matching = (
 //
 // the ident is an attribute rather than a class so it shares no namespace with
 // user-controlled `class` bindings, which would otherwise clobber it
-export let rewriteSelector = (
-	sel: string,
-	tag: string,
-	inGlobal?: number
-): string => {
-	let out = "";
-	// index in `out` where the current compound's trailing run of pseudo-elements
-	// begins, or -1. nothing may follow a pseudo-element, so the scope selector
-	// has to be spliced in ahead of one
-	let pseudoElAt = -1;
-	// index in `out` where the current compound begins
-	let start = 0;
-	// whether the current compound opted out of scoping via :global()
-	let global = 0;
-	let i = 0;
+export let rewriteSelector = (sel: string, tag: string): string => {
+	// enclosing brackets: [verbatim, state to resume with, was it :global()]
+	let stack: [any?, number?, any?][] = [];
+	// whether we are inside something that must not be scoped: an attribute, a
+	// :global(), or the argument of a pseudo-class that is not a selector list.
+	// scoping :nth-child(2n+1) or :lang(en) produces a selector the browser rejects,
+	// and that drops the whole rule
+	//
+	// :host()/:host-context() count as the latter on purpose: components render into
+	// the light dom, so a :host() rule never applies either way. so does the `of S`
+	// of :nth-child(An+B of S) -- leaving S unscoped only shifts which siblings get
+	// counted, never which elements can match
+	let verbatim: any;
+	// the current compound: 0 is empty, 1 needs scoping, 2 is done. nothing may
+	// follow a pseudo-element, so the scope goes in front of the first one and the
+	// compound is done from there on. :global() opts its compound out the same way
+	let state: number | undefined = 0;
+	let global: any;
 
-	let scope = () => {
-		// an empty compound is a leading/trailing separator, not something to scope
-		if (inGlobal || global || out.length == start) return;
-		let at = pseudoElAt < 0 ? out.length : pseudoElAt;
-		out = out.slice(0, at) + `:where([${tag}])` + out.slice(at);
-	};
+	return sel.replace(TOKEN, (token) => {
+		let name = token.toLowerCase();
+		// these four predate `::` and still accept a single colon
+		let pseudoEl = /^:(:|(before|after|first-l\w+)$)/.test(name);
+		let ends = /^([\s>+~,)\]]|$)/.test(name);
+		let scope =
+			!verbatim && (ends ? state == 1 : pseudoEl && state != 2)
+				? `:where([${tag}])`
+				: "";
 
-	while (i < sel.length) {
-		let c = sel[i];
-
-		if (c == "\\") {
-			out += sel.slice(i, (i += 2));
-			pseudoElAt = -1;
-		} else if (c == "[") {
-			// an attribute value may contain anything, including separators and
-			// unbalanced quotes of the other kind: ["a > b, c"]
-			let end = matching(sel, i, "]");
-			out += sel.slice(i, end);
-			i = end;
-			pseudoElAt = -1;
-		} else if (c == ":") {
-			let el = sel[i + 1] == ":" ? 1 : 0;
-			let nameAt = i + 1 + el;
-			let end = nameAt;
-			while (end < sel.length && IDENT.test(sel[end])) end++;
-			let name = sel.slice(nameAt, end).toLowerCase();
-			let at = out.length;
-
-			if (sel[end] == "(") {
-				let close = matching(sel, end, ")");
-				let arg = sel.slice(end + 1, close - 1);
-
-				if (!el && name == "global") {
-					// `:global(x)` contributes `x` unscoped, and opts the compound
-					// it appears in out of scoping entirely
-					out += rewriteSelector(arg, tag, 1);
-					global = 1;
-					pseudoElAt = -1;
-					i = close;
-					continue;
-				}
-
-				out +=
-					sel.slice(i, end + 1) +
-					(!el && SELECTOR_ARG.includes(name)
-						? rewriteSelector(arg, tag, inGlobal)
-						: arg) +
-					")";
-				i = close;
-			} else {
-				out +=
-					!el && name == "scope"
-						? `[${tag}][${CSS_COMPONENT}]`
-						: sel.slice(i, end);
-				i = end;
-			}
-
-			pseudoElAt = el ? (pseudoElAt < 0 ? at : pseudoElAt) : -1;
-		} else if (SEPARATOR.test(c)) {
-			let end = i;
-			while (end < sel.length && SEPARATOR.test(sel[end])) end++;
-
-			// close off the compound we were in, then emit the separator that ended it
-			scope();
+		if (name == ")" || name == "]") {
+			[verbatim, state, global] = stack.pop() || [];
+			return scope + (global ? "" : token);
+		}
+		if (ends) {
+			state = 0;
 			// the run collapses to its combinator: `  >  ` is one child combinator,
 			// and whitespace around a `,` is not a descendant combinator
-			out += sel.slice(i, end).trim() || " ";
-			pseudoElAt = -1;
-			global = 0;
-			start = out.length;
-
-			i = end;
-		} else {
-			out += c;
-			i++;
-			pseudoElAt = -1;
+			return scope + (verbatim ? token : token.trim() || (token && " "));
 		}
-	}
-	scope();
 
-	return out;
+		state = pseudoEl ? 2 : state || 1;
+		if (name == "[" || /^:.*\($/.test(name)) {
+			global = name == ":global(";
+			stack.push([verbatim, global ? 2 : state, global]);
+			verbatim ||= !/^:(is|where|not|has)\(/.test(name);
+			state = 0;
+			if (global) return "";
+		}
+		return scope + (name == ":scope" ? `[${tag}][${CSS_COMPONENT}]` : token);
+	});
 };
+
+// scopes every selector in a stylesheet, leaving everything else as written.
+//
+// this works on the source text rather than the browser's cssom because cssom does
+// not round-trip: `border: 1px solid var(--x); border-bottom: 0` serializes to
+// longhands with empty values, which do not parse back
+export let rewriteCss = (css: string, tag: string): string =>
+	css
+		// strings are matched only so that a comment opener inside one is skipped
+		.replace(/(["'])(\\.|[^\\])*?\1|\/\*.*?\*\//gs, (x) =>
+			x[0] == "/" ? "" : x
+		)
+		// a chunk of text and whatever ends it. one ending in `{` is a selector,
+		// unless it is an at-rule, a custom property or a keyframe
+		.replace(
+			/((?:\\.|(["'])(?:\\.|[^\\])*?\2|[^{};"'\\])*)([{};]|$)/gs,
+			(chunk, text, _quote, end) =>
+				end == "{" && !/^\s*(@|--)|(\d%|^\s*(from|to))\s*(,|$)/i.test(text)
+					? rewriteSelector(text, tag) + end
+					: chunk
+		);

@@ -1,14 +1,8 @@
 import { DREAMLAND, WEAKMAP } from "../consts";
 import { Component, ComponentFn, ComponentFnState } from "../jsx/definitions";
-import {
-	CREATE_ELEMENT,
-	DomCSSRule,
-	DomCSSRuleList,
-	DomImpl,
-	DomStyleElement,
-} from "../jsx/dom";
+import { CREATE_ELEMENT, DomImpl, DomStyleElement } from "../jsx/dom";
 import { Stateful } from "../state/state";
-import { CSS_COMPONENT, rewriteSelector } from "./scope";
+import { CSS_COMPONENT, rewriteCss } from "./scope";
 
 export { CSS_COMPONENT };
 
@@ -22,9 +16,6 @@ export let genuid = () => {
 };
 export let CSS_IDENT = "dlcss-";
 let THROWAWAY_ID = CSS_IDENT + genuid();
-
-let GLOBAL_WHERE_TRANSFORMATION = `:where(._${genuid()} `;
-let GLOBAL = ":global(";
 
 // index into _funcs -> accessor. the css text numbers its var() the same way, so
 // the two stay aligned with no per-document rewriting: whoever sets the inline
@@ -54,34 +45,6 @@ export interface CssInit {
 	): string;
 }
 
-// :global() is not valid css, so the browser would drop every rule using it
-// before we ever get to look at the sheet. swap it for something parseable on
-// the way in and swap it back per-selector on the way out
-let rewriteRules = (list: DomCSSRuleList) =>
-	[...list].forEach((rule: DomCSSRule) => {
-		if (rule.selectorText) {
-			let newselector = rewriteSelector(
-				rule.selectorText.replaceAll(GLOBAL_WHERE_TRANSFORMATION, GLOBAL),
-				THROWAWAY_ID
-			);
-			rule.selectorText = newselector;
-			dev: {
-				if (
-					rule.selectorText.replaceAll(/\s+/g, "") !==
-					newselector.replaceAll(/\s+/g, "")
-				)
-					console.warn(
-						"[dreamland/css]: invalid selector",
-						rule.selectorText,
-						newselector
-					);
-			}
-		}
-		if (rule.cssRules) {
-			rewriteRules(rule.cssRules);
-		}
-	});
-
 export let css = /*@__NO_SIDE_EFFECTS__*/ <T extends ComponentFn<any, any>>(
 	_strings: TemplateStringsArray,
 	..._funcs: (((state: ComponentFnState<T>) => any) | string)[]
@@ -99,17 +62,14 @@ export let css = /*@__NO_SIDE_EFFECTS__*/ <T extends ComponentFn<any, any>>(
 			);
 
 			if (!isAdopted?.(style)) {
-				let _css = this._css;
-
 				dev: {
 					style.setAttribute(CSS_COMPONENT, init.name);
 				}
 				style.setAttribute(CSS_IDENT + "id", _id);
-				DOCUMENT.head.append(style); // .sheet only exists on appended style els
-
-				if (!_css) {
-					style.innerText = _strings
-						.reduce(
+				// not innerText, which turns newlines into <br>s and so drops them
+				style.append(
+					(this._css ||= rewriteCss(
+						_strings.reduce(
 							(acc, string, i) =>
 								acc +
 								string +
@@ -117,16 +77,11 @@ export let css = /*@__NO_SIDE_EFFECTS__*/ <T extends ComponentFn<any, any>>(
 									? `var(--${THROWAWAY_ID}-${i})`
 									: _funcs[i] || ""),
 							""
-						)
-						.replaceAll(GLOBAL, GLOBAL_WHERE_TRANSFORMATION);
-					rewriteRules(style.sheet!.cssRules);
-					this._css = _css = Array.from(
-						style.sheet!.cssRules,
-						(x) => x.cssText
-					).join("\n");
-				}
-
-				style.innerText = _css.replaceAll(THROWAWAY_ID, _id);
+						),
+						THROWAWAY_ID
+					)).replaceAll(THROWAWAY_ID, _id)
+				);
+				DOCUMENT.head.append(style);
 			}
 
 			this._map.set(DOCUMENT.head, _id);

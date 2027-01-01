@@ -1,6 +1,6 @@
 import { jsxTest, ownClasses } from "../harness.ts";
 import { check } from "../../harness.ts";
-import { createState, css, jsx } from "../../../dist/core.js";
+import { createState, css, domImpl, jsx } from "../../../dist/core.js";
 
 // --- css ident application to children -----------------------------------------
 //
@@ -421,5 +421,28 @@ jsxTest("foreign-element-keeps-its-owner", () => {
 	check("and it is not the renderer's").assertEq(
 		identOf(dom.childNodes[1]) === dom.$.id,
 		false
+	);
+});
+
+jsxTest("declarations reach the style tag untouched", () => {
+	// cssom serializes this pair to longhands with empty values
+	let Styled = function () {
+		return jsx("div", {});
+	} as any;
+	Styled.style = css`
+		.a .b:before {
+			border: 1px solid var(--x);
+			border-bottom: 0;
+		}
+	`;
+	let dom: any = jsx(Styled, {});
+	let id = dom.$.id;
+	let style: any = [...(domImpl()[0].head.childNodes as any)].find(
+		(x: any) => x.getAttribute("dlcss-id") == id
+	);
+	let text = style.childNodes[0].data.replace(/\s+/g, " ").trim();
+	check("style text").assertEq(
+		text,
+		`.a:where([${id}]) .b:where([${id}]):before { border: 1px solid var(--x); border-bottom: 0; }`
 	);
 });

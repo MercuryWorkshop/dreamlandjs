@@ -71,22 +71,7 @@ export interface DomCommentNode extends DomNode {
 	data: string;
 }
 
-export interface DomStyleElement extends DomElement {
-	sheet: DomStyleSheet | null;
-}
-export interface DomStyleSheet {
-	cssRules: DomCSSRuleList;
-}
-export interface DomCSSRuleList {
-	[Symbol.iterator](): IterableIterator<DomCSSRule>;
-}
-export interface DomCSSRule {
-	cssText: string;
-
-	// these are actually from subclasses of CSSRule but it doesnt matter
-	cssRules?: DomCSSRuleList;
-	selectorText?: string;
-}
+export type DomStyleElement = DomElement;
 
 export type DomCssUidGenerator = (
 	init: Component<any, any>,

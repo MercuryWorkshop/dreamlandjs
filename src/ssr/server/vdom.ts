@@ -11,9 +11,6 @@ import {
 	MapAsyncHook,
 } from "dreamland/core";
 
-// @ts-expect-error rrweb-cssom doesn't have types
-import { CSSOM } from "rrweb-cssom";
-
 import {
 	Element as DomHandlerElement,
 	Comment as DomHandlerComment,
@@ -65,8 +62,9 @@ export class Node implements DomNode {
 		this.childNodes.push(node);
 		return node;
 	}
-	append(node: Node) {
-		return this.appendChild(node);
+	append(...nodes: (Node | string)[]) {
+		for (let node of nodes)
+			this.appendChild(typeof node === "string" ? new Text(node) : node);
 	}
 
 	removeChild(node: Node) {
@@ -133,6 +131,22 @@ class ClassList extends Array implements DomClassList {
 	}
 }
 
+class StyleDeclaration extends Map<string, string> {
+	setProperty(key: string, value: any) {
+		if (value === null || value === "") this.delete(key);
+		else this.set(key, "" + value);
+	}
+	removeProperty(key: string) {
+		let old = this.get(key) ?? "";
+		this.delete(key);
+		return old;
+	}
+
+	get cssText() {
+		return [...this].map(([key, value]) => `${key}: ${value};`).join(" ");
+	}
+}
+
 export class Element extends Node implements DomElement {
 	__ssr_el_key: SsrElementKey | null = null;
 	__ssr_text_count: number = 0;
@@ -148,7 +162,7 @@ export class Element extends Node implements DomElement {
 
 	component: ComponentContext<any> | undefined;
 
-	style = new CSSOM.CSSStyleDeclaration();
+	style = new StyleDeclaration();
 
 	constructor(type: string, namespace?: string) {
 		super();
@@ -170,8 +184,6 @@ export class Element extends Node implements DomElement {
 		if (key === "class") this.classList.value = "";
 		this.attributes.delete(key);
 	}
-	// applyIdent walks this to find the scope ident; without it every stamp it
-	// would apply is silently skipped during ssr
 	getAttributeNames() {
 		return [...this.attributes.keys()];
 	}
@@ -217,59 +229,6 @@ export class Element extends Node implements DomElement {
 			return child;
 		});
 		return el;
-	}
-}
-
-// ::before, ::after, ::first-line and ::first-letter are the four pseudo-elements
-// that predate the `::` syntax, so they still accept a one-colon spelling -- and a
-// minifier will happily emit that spelling to save a byte. a browser's cssom
-// normalizes it back to `::` on parse, and the scoper depends on that: it treats
-// only `::` as a pseudo-element, and a one-colon `:after` reads to it as a
-// pseudo-class, so the scope selector lands *behind* the pseudo-element instead of
-// in front of it. that is not a parse error a browser reports -- it empties the
-// `:where()` argument list and the rule quietly stops matching anything.
-//
-// rrweb-cssom hands the selector back exactly as it was written, so do the
-// normalization here, where the rest of the pipeline already assumes it happened.
-//
-// the leading alternatives exist to be skipped over: an escape, an attribute
-// selector or a string may hold a literal `:after` that is not a pseudo-element.
-// the lookbehind leaves an already-correct `::after` alone, and the lookahead
-// keeps a longer ident like `:after-foo` from matching its prefix
-let LEGACY_PSEUDO =
-	/\\.|\[(?:[^\]\\"']|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\]|(?<!:):(?:before|after|first-line|first-letter)(?![-\w\P{ASCII}])/giu;
-
-let normalizeSelector = (sel: string) =>
-	sel.replace(LEGACY_PSEUDO, (m) => (m[0] == ":" ? ":" + m : m));
-
-// grouping rules nest, and a rule inside @media needs the same treatment
-let normalizeRules = (list: any) =>
-	[...list].forEach((rule: any) => {
-		if (rule.selectorText)
-			rule.selectorText = normalizeSelector(rule.selectorText);
-		if (rule.cssRules) normalizeRules(rule.cssRules);
-	});
-
-let parseSheet = (value: string) => {
-	let sheet = CSSOM.parse(value);
-	normalizeRules(sheet.cssRules);
-	return sheet;
-};
-
-export class Style extends Element implements DomStyleElement {
-	constructor() {
-		super("style");
-	}
-
-	sheet = new CSSOM.CSSStyleSheet();
-
-	set innerText(value: string) {
-		this.sheet = parseSheet(value);
-	}
-
-	toStandard(): DomHandlerElement {
-		this.childNodes = [new Text(this.sheet.toString())];
-		return super.toStandard();
 	}
 }
 
@@ -409,7 +368,6 @@ export let newVDom = () => {
 		_: any,
 		cx?: ComponentContext<any>
 	): DomElement {
-		if (type === "style") return push(cx, new Style());
 		return push(cx, new Element(type));
 	}
 
