@@ -1,4 +1,4 @@
-import { NO_CHANGE, WEAKMAP } from "../consts";
+import { MAP, NO_CHANGE, WEAKMAP } from "../consts";
 import { currentComponentCx, CxListener, withCx } from "../cx";
 import { ComponentContext } from "../jsx/definitions";
 import { ObjectProp } from "../utils";
@@ -328,9 +328,21 @@ export class Pointer<T> {
 	}
 	mapEach<U, R>(
 		this: Pointer<ArrayLike<U>>,
-		func: (val: U, i: number) => R
+		func: (val: U) => R
 	): Pointer<R[]> {
-		return this.map((x) => Array.from(x).map(func));
+		let cache: Map<U, R> = MAP();
+		return this.map((x) => {
+			let next: typeof cache = MAP();
+			let ret = Array.from(x, (val) => {
+				// dont cache repeated vals, since i.e. they cannot share nodes
+				if (next.has(val)) return func(val);
+				let mapped = cache.has(val) ? cache.get(val)! : func(val);
+				next.set(val, mapped);
+				return mapped;
+			});
+			cache = next;
+			return ret;
+		});
 	}
 
 	mapAsync<U>(func: (val: T) => Promise<U>): MapAsyncPointer<U> {

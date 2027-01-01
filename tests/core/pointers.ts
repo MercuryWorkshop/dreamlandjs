@@ -1,4 +1,4 @@
-import { test, check } from "../harness.ts";
+import { test, check, checkAlive, checkFreed } from "../harness.ts";
 
 import {
 	createState,
@@ -148,6 +148,94 @@ test("mapEach", () => {
 	doubled.listen((v) => listen.assertDeepEq(v, expected));
 	expected = [20, 40];
 	state.items = [10, 20];
+});
+
+test("mapEach/reuse", () => {
+	let [a, b, c] = [{ n: "a" }, { n: "b" }, { n: "c" }];
+	let state = createState({ items: [a, b] });
+	let calls: string[] = [];
+	let mapped = use(state.items).mapEach((x) => (calls.push(x.n), { of: x }));
+
+	let latest = mapped.value;
+	mapped.listen((v) => (latest = v));
+	let [ma, mb] = latest;
+	check("maps every initial item").assertDeepEq(calls, ["a", "b"]);
+
+	// more than one update, a cache that is only valid once would pass with one
+	state.items = [a, b];
+	state.items = [a, b, c];
+	check("only the new item is mapped").assertDeepEq(calls, ["a", "b", "c"]);
+	check("first result reused").assertEq(latest[0], ma);
+	check("second result reused").assertEq(latest[1], mb);
+
+	let mc = latest[2];
+	state.items = [c, a, b];
+	check("reordering maps nothing").assertEq(calls.length, 3);
+	check("results follow their items").assertEq(
+		latest[0] === mc && latest[1] === ma && latest[2] === mb,
+		true
+	);
+});
+
+test("mapEach/reuse-undefined", () => {
+	let state = createState({ items: [1] });
+	let calls = 0;
+	let mapped = use(state.items).mapEach(() => void calls++);
+	mapped.listen(() => {});
+
+	state.items = [1];
+	state.items = [1];
+	check("undefined results are cached too").assertEq(calls, 1);
+});
+
+test("mapEach/evict", () => {
+	let state = createState({ items: ["a", "b"] });
+	let calls: string[] = [];
+	let mapped = use(state.items).mapEach((x) => (calls.push(x), { x }));
+
+	let latest = mapped.value;
+	mapped.listen((v) => (latest = v));
+	let old = latest[1];
+
+	state.items = ["a"];
+	state.items = ["a", "b"];
+	check("removed item is mapped again").assertDeepEq(calls, ["a", "b", "b"]);
+	check("re-added item gets a new result").assertEq(latest[1] !== old, true);
+});
+
+// outlives the test, so the pointer's cache is still live when GC checks run
+let held: any;
+test("mapEach/evict-gc", () => {
+	let state = createState({
+		items: [{ n: 1 }, checkFreed("removed item", { n: 2 })],
+	});
+	let mapped = use(state.items).mapEach((x) =>
+		x.n === 1
+			? checkAlive("kept result", { x })
+			: checkFreed("removed result", { x })
+	);
+	mapped.listen(() => {});
+	held = [state, mapped];
+
+	check("initial length").assertEq(mapped.value.length, 2);
+	state.items = [state.items[0]];
+});
+
+test("mapEach/duplicates", () => {
+	let state = createState({ items: ["a", "a"] });
+	let mapped = use(state.items).mapEach((x) => ({ x }));
+
+	let latest = mapped.value;
+	mapped.listen((v) => (latest = v));
+	let first = latest[0];
+	check("repeated items get separate results").assertEq(
+		latest[0] !== latest[1],
+		true
+	);
+
+	state.items = ["a", "a", "a"];
+	check("still separate after an update").assertEq(new Set(latest).size, 3);
+	check("first occurrence reused").assertEq(latest[0], first);
 });
 
 test("value-set", () => {

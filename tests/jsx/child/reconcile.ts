@@ -79,3 +79,27 @@ jsxTest("list-reorder", () => {
 	check("only one node moved").assertEq(counts.insert, 1);
 	check("nothing removed").assertEq(counts.remove, 0);
 });
+
+jsxTest("mapEach-keeps-nodes", () => {
+	let state = createState({ items: ["a", "b", "c"] });
+	let dom = jsx("div", {
+		children: use(state.items).mapEach((x) => jsx("span", { id: x })),
+	});
+	let [, a, b, c] = [...dom.childNodes];
+	let counts = instrument(dom);
+
+	state.items = ["c", "a", "b"];
+	check("4 nodes after reorder").assertEq(dom.childNodes.length, 4);
+	check("c moved to 1 (same node)").assertEq(dom.childNodes[1], c);
+	check("a moved to 2 (same node)").assertEq(dom.childNodes[2], a);
+	check("b moved to 3 (same node)").assertEq(dom.childNodes[3], b);
+	check("only one node moved").assertEq(counts.insert, 1);
+	check("reorder removes nothing").assertEq(counts.remove, 0);
+
+	state.items = ["c", "b"];
+	check("3 nodes after removal").assertEq(dom.childNodes.length, 3);
+	check("c kept").assertEq(dom.childNodes[1], c);
+	check("b kept").assertEq(dom.childNodes[2], b);
+	check("removal inserts nothing").assertEq(counts.insert, 1);
+	check("only a removed").assertEq(counts.remove, 1);
+});
