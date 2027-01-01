@@ -21,6 +21,71 @@ import { flattenChildRet, mapChild } from "./child";
 import { NO_CHANGE } from "../consts";
 import { currentComponentCx, withCx } from "../cx";
 
+let applyProps = (el: DomElement, props: any) => {
+	let setAttr = (param: string, val: any) => {
+		if (val === undefined || val === false) el.removeAttribute(param);
+		else el.setAttribute(param, val);
+	};
+	// last class list only matters when the fastpath is gone due to something setting additional classes on it
+	let lastClassList: string[] | undefined,
+		classList: DomClassList = el.classList;
+
+	for (let attr in props) {
+		if (attr == "children") continue;
+
+		let val = props[attr];
+		if (attr == "this") {
+			val.value = el;
+		} else if (attr == "value" || attr == "checked") {
+			maybeListen(
+				val,
+				el,
+				(val: any) => {
+					setAttr(attr, val);
+					(el as any)[attr] = val;
+				},
+				() => {
+					el.addEventListener("input", () => (val.value = (el as any)[attr]));
+				}
+			);
+		} else if (attr == "class") {
+			maybeListen(val, el, (val: string) => {
+				// document.createElement("div").classList.{add,remove}(...[]) work
+				// document.createElement("div").classList.{add,remove}(...[""]) throw
+				if (lastClassList) {
+					classList.remove(...lastClassList);
+					classList.add(
+						...(lastClassList = val.split(" ").filter((x) => x.length))
+					);
+				} else {
+					classList.value = val;
+				}
+			});
+		} else if (attr.startsWith("on:")) {
+			el.addEventListener(attr.slice(3), val);
+		} else if (attr.startsWith("class:")) {
+			maybeListen(val, el, (val: boolean) => {
+				lastClassList ||= [...classList];
+				classList[val ? "add" : "remove"](attr.slice(6));
+			});
+		} else if (attr.startsWith("attr:")) {
+			maybeListen(val, el, (val: boolean) => {
+				(el as any)[attr.slice(5)] = val;
+			});
+		} else if (
+			attr == "style" &&
+			typeof val == "object" &&
+			!(val instanceof Pointer)
+		) {
+			for (let k in val) {
+				setStyle(el, val[k], el.style, k);
+			}
+		} else {
+			maybeListen(val, el, (val) => setAttr(attr, val));
+		}
+	}
+};
+
 let setStyle = (
 	el: DomElement,
 	ptr: Pointer<any>,
@@ -146,12 +211,6 @@ function _jsx(
 		// we know it's an svg element if it has the xmlns attribute
 		let xmlns = props?.xmlns;
 		let lastCssIdent = currentComponentCx?.id;
-		let setAttr = (param: string, val: any) => {
-			if (val === undefined || val === false) el.removeAttribute(param);
-			else el.setAttribute(param, val);
-		};
-		// last class list only matters when the fastpath is gone due to something setting additional classes on it
-		let lastClassList: string[] | undefined, classList: DomClassList;
 
 		el = DOCUMENT[xmlns ? (`${CREATE_ELEMENT}NS` as const) : CREATE_ELEMENT](
 			xmlns || init,
@@ -171,62 +230,7 @@ function _jsx(
 			});
 		}
 
-		classList = el.classList;
-
-		for (let attr in props) {
-			if (attr == "children") continue;
-
-			let val = props[attr];
-			if (attr == "this") {
-				val.value = el;
-			} else if (attr == "value" || attr == "checked") {
-				maybeListen(
-					val,
-					el,
-					(val: any) => {
-						setAttr(attr, val);
-						(el as any)[attr] = val;
-					},
-					() => {
-						el.addEventListener("input", () => (val.value = (el as any)[attr]));
-					}
-				);
-			} else if (attr == "class") {
-				maybeListen(val, el, (val: string) => {
-					// document.createElement("div").classList.{add,remove}(...[]) work
-					// document.createElement("div").classList.{add,remove}(...[""]) throw
-					if (lastClassList) {
-						classList.remove(...lastClassList);
-						classList.add(
-							...(lastClassList = val.split(" ").filter((x) => x.length))
-						);
-					} else {
-						classList.value = val;
-					}
-				});
-			} else if (attr.startsWith("on:")) {
-				el.addEventListener(attr.slice(3), val);
-			} else if (attr.startsWith("class:")) {
-				maybeListen(val, el, (val: boolean) => {
-					lastClassList ||= [...classList];
-					classList[val ? "add" : "remove"](attr.slice(6));
-				});
-			} else if (attr.startsWith("attr:")) {
-				maybeListen(val, el, (val: boolean) => {
-					(el as any)[attr.slice(5)] = val;
-				});
-			} else if (
-				attr == "style" &&
-				typeof val == "object" &&
-				!(val instanceof Pointer)
-			) {
-				for (let k in val) {
-					setStyle(el, val[k], el.style, k);
-				}
-			} else {
-				maybeListen(val, el, (val) => setAttr(attr, val));
-			}
-		}
+		applyProps(el, props);
 
 		if (lastCssIdent) {
 			el.setAttribute(lastCssIdent, "");
