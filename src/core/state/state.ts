@@ -6,23 +6,6 @@ import { StateListenerNode, walkStateListeners } from "./util";
 
 export type StatefulListener = (newValue: any, prop: ObjectProp) => void;
 
-export interface InternalStateful {
-	_listeners: StatefulListener[];
-	_pointers: Record<
-		ObjectProp,
-		StateListenerNode<Pointer<any>, number> | undefined
-	>;
-	_proxies: Record<ObjectProp, Pointer<any>>;
-	_weak: WeakRef<InternalStateful>;
-}
-
-/// THIS IS A SEALED MARKER TYPE. do not try accessing it
-interface StatefulMarker {
-	readonly [DREAMLAND]: unique symbol;
-}
-// @internal
-interface StatefulMarker extends InternalStateful {}
-
 export type Stateful<T extends object> = T & {
 	readonly [DREAMLAND]: StatefulMarker;
 };
@@ -78,51 +61,68 @@ let stepCollectorHandler: ProxyHandler<StepCollector> = {
 	},
 };
 
-export let createState = <T extends object>(target: T): Stateful<T> => {
-	let internal: InternalStateful = {
-		_listeners: [],
-		_pointers: {},
-		_proxies: {},
-	} satisfies Omit<InternalStateful, "_weak"> as any as InternalStateful;
-	let ret = new Proxy(target, {
-		get(target, p, receiver) {
-			if (p === DREAMLAND) return internal;
+export class InternalStateful implements ProxyHandler<object> {
+	_listeners: StatefulListener[] = [];
+	_pointers: Record<
+		ObjectProp,
+		StateListenerNode<Pointer<any>, number> | undefined
+	> = {};
+	_proxies: Record<ObjectProp, Pointer<any>> = {};
+	_weak?: WeakRef<InternalStateful>;
+	_proxy?: object;
 
-			if (useTrap) {
-				let _sym = Symbol();
-				let _ptr: InitializingPointer = {
-					_state: ret,
-					_path: [p],
-				} as any;
-				let collector = stepCollectors.pop() || ({} as StepCollector);
-				if (!collector._proxy) {
-					collector._proxy = new Proxy(collector, stepCollectorHandler);
-				}
-				collector._sym = _sym;
-				collector._ptr = _ptr;
-				_ptr._collector = collector;
-				useTrapMap.set(_sym, _ptr);
+	get(target: object, p: string | symbol, receiver: any) {
+		if (p === DREAMLAND) return this;
 
-				return collector._proxy;
+		if (useTrap) {
+			let _sym = Symbol();
+			let _ptr: InitializingPointer = {
+				_state: this._proxy,
+				_path: [p],
+			} as any;
+			let collector = stepCollectors.pop() || ({} as StepCollector);
+			if (!collector._proxy) {
+				collector._proxy = new Proxy(collector, stepCollectorHandler);
 			}
+			collector._sym = _sym;
+			collector._ptr = _ptr;
+			_ptr._collector = collector;
+			useTrapMap.set(_sym, _ptr);
 
-			return internal._proxies[p]
-				? internal._proxies[p].value
-				: Reflect.get(target, p, receiver);
-		},
-		set(target, p, newValue, receiver) {
-			let setRet = internal._proxies[p]
-				? internal._proxies[p]._set(newValue)
-				: Reflect.set(target, p, newValue, receiver);
-			if (setRet && (internal._listeners.length || internal._pointers[p]))
-				_callStateListeners(internal, p, newValue);
-			// returning setRet would be better here but it would break a lot of strictmode code
-			return true;
-		},
-	}) as Stateful<T>;
+			return collector._proxy;
+		}
 
-	internal._weak = new WeakRef(internal);
-	return ret;
+		return this._proxies[p]
+			? this._proxies[p].value
+			: Reflect.get(target, p, receiver);
+	}
+
+	set(
+		target: object,
+		p: string | symbol,
+		newValue: any,
+		receiver: any
+	): boolean {
+		let setRet = this._proxies[p]
+			? this._proxies[p]._set(newValue)
+			: Reflect.set(target, p, newValue, receiver);
+		if (setRet && (this._listeners.length || this._pointers[p]))
+			_callStateListeners(this, p, newValue);
+		// returning setRet would be better here but it would break a lot of strictmode code
+		return true;
+	}
+}
+
+/// THIS IS A SEALED MARKER TYPE. do not try accessing it
+interface StatefulMarker {
+	readonly [DREAMLAND]: unique symbol;
+}
+// @internal
+interface StatefulMarker extends InternalStateful {}
+
+export let createState = <T extends object>(target: T): Stateful<T> => {
+	let internal = new InternalStateful();
+	return (internal._proxy = new Proxy(target, internal)) as Stateful<T>;
 };
 
 export let stateListen = <T extends object>(
@@ -147,7 +147,11 @@ export let stateProxy = <T extends object, Key extends keyof T & ObjectProp>(
 ) => {
 	// `number` keys will get coerced to string anyway
 	state[DREAMLAND]._proxies[key as ObjectProp] = ptr;
-	ptr.p = { _value: state[DREAMLAND]._weak, _index: key, _next: ptr.p };
+	ptr.p = {
+		_value: (state[DREAMLAND]._weak ||= new WeakRef(state[DREAMLAND])),
+		_index: key,
+		_next: ptr.p,
+	};
 };
 
 export let isStateful = (val: any): val is Stateful<any> =>
