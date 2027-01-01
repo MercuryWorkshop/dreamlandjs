@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { transform } from "lightningcss";
 import { test, check } from "../harness.ts";
-import { CSS_COMPONENT, rewriteSelector } from "../../src/core/css/scope.ts";
+import {
+	CSS_COMPONENT,
+	rewriteCss,
+	rewriteSelector,
+} from "../../src/core/css/scope.ts";
 
 // short and unlike anything in the wpt fixture, so expected selectors stay readable
 const TAG = "T";
@@ -220,29 +224,55 @@ test("css/scope: :global and :scope", () => {
 		check(input).assertEq(rewriteSelector(input, TAG), want);
 });
 
-// _rewrite hands the sheet to the browser's css parser before it ever sees a
-// selector, so :global() has to go in as something parseable and come back out.
-// that a real browser drops a rule containing :global() is the premise of the
-// whole dance, and neither parser here models it -- lightningcss implements
-// :global() for css modules and happy-dom passes unknown pseudo-classes through
-// verbatim -- so this covers the round-trip only, not the premise.
-test("css/scope: :global survives the cssom round-trip", () => {
-	let placeholder = ":where(._uid ";
-	let doc = new Window().document;
-	let style = doc.createElement("style");
-	style.innerText = ".a:global(.x) .b{color:red}".replaceAll(
-		":global(",
-		placeholder
-	);
-	doc.head.appendChild(style);
+test("css/scope: selectors only raw css can contain", () => {
+	let cases: [string, string][] = [
+		// cssom normalizes all of these on parse; nothing does that for us now
+		[".a:before", ".a:where([T]):before"],
+		[".a:first-letter", ".a:where([T]):first-letter"],
+		[".a:first-child", ".a:first-child:where([T])"],
+		[".a:NOT(.b)", ".a:NOT(.b:where([T])):where([T])"],
+		[":SCOPE", `[T][${CSS_COMPONENT}]:where([T])`],
+		[".a\n.b", ".a:where([T]) .b:where([T])"],
 
-	let rules = [...((style as any).sheet.cssRules as any[])];
-	check("rule survived parsing").assertEq(rules.length, 1);
+		// a pseudo-class may follow a pseudo-element, the scope still may not
+		[".a::part(x):hover", ".a:where([T])::part(x):hover"],
+		// the space ends the hex escape, it is not a combinator
+		[".\\31 23", ".\\31 23:where([T])"],
+		[".a\\(b .c", ".a\\(b:where([T]) .c:where([T])"],
+	];
 
-	let back = rules[0].selectorText.replaceAll(placeholder, ":global(");
-	check("selector round-trips").assertEq(back, ".a:global(.x) .b");
-	check("and rewrites from the round-tripped form").assertEq(
-		rewriteSelector(back, TAG),
-		".a.x .b:where([T])"
+	for (let [input, want] of cases)
+		check(input).assertEq(rewriteSelector(input, TAG), want);
+});
+
+test("css/scope: stylesheets", () => {
+	let same = (css: string): [string, string] => [css, css];
+	let cases: [string, string][] = [
+		[".a{top:0}.b{top:0}", ".a:where([T]){top:0}.b:where([T]){top:0}"],
+		[":global(.a){top:0}", ".a{top:0}"],
+		["@media print{.a{top:0}}", "@media print{.a:where([T]){top:0}}"],
+		[
+			".a{top:0;&:hover{top:0}.b{top:0}}",
+			".a:where([T]){top:0;&:hover:where([T]){top:0}.b:where([T]){top:0}}",
+		],
+		["/* { */.a/* , */{top:0}", ".a:where([T]){top:0}"],
+		['[x="{"]{content:"/*}"}', '[x="{"]:where([T]){content:"/*}"}'],
+		["to-do{top:0}", "to-do:where([T]){top:0}"],
+
+		same("@keyframes x{from{top:0}50.5%, 60%{top:0}to{top:0}}"),
+		same("@keyframes x{entry 0%{top:0}exit 100%{top:0}}"),
+		same("@font-face{src:url(data:x;base64,AA)}"),
+		same("border:1px solid var(--x);border-bottom:0;"),
+		same("margin:1px\n2px;--x:{a:b};"),
+		// malformed input has to come back out, not throw or hang
+		same('content:"' + "\\\\".repeat(200)),
+	];
+
+	for (let [input, want] of cases)
+		check(input.slice(0, 60)).assertEq(rewriteCss(input, TAG), want);
+
+	check("an unbalanced paren does not throw").assertEq(
+		typeof rewriteCss(".a)b{top:0}", TAG),
+		"string"
 	);
 });

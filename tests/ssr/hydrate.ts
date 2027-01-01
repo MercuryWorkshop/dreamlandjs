@@ -247,9 +247,7 @@ ssrTest("one-colon pseudo-elements still scope in front", async () => {
 	// ::first-letter -- to one colon. so this is the spelling the scoper actually
 	// receives in a built app, and it has to read as a pseudo-element: appending
 	// the scope selector behind one makes a browser empty the :where() argument
-	// list, and the rule then matches nothing. the server's css parser hands
-	// selectors back verbatim, so unlike a browser's cssom it will not normalize
-	// this on the way in
+	// list, and the rule then matches nothing
 	let Styled: any = function () {
 		return jsx("div", { children: "styled" });
 	};
@@ -257,17 +255,43 @@ ssrTest("one-colon pseudo-elements still scope in front", async () => {
 		:scope:after {
 			content: "";
 		}
+		:scope > b {
+			top: 0;
+		}
 	`;
 
 	let r = await serverRender(Styled);
 	let ident = r.head.match(/dlcss-id="([^"]+)"/)![1];
 
-	check("selector round-trips as a pseudo-element").assertEq(
-		r.head.includes(`[${ident}][dlc]:where([${ident}])::after`),
+	check("scope selector is in front of it").assertEq(
+		r.head.includes(`[${ident}][dlc]:where([${ident}]):after`),
+		true
+	);
+	check("style text is not html-escaped").assertEq(
+		r.head.includes(`:where([${ident}])>b:where([${ident}])`),
 		true
 	);
 	check("scope selector is not left behind it").assertEq(
 		/:{1,2}after:where\(/.test(r.head),
 		false
+	);
+});
+
+ssrTest("a reactive style serializes its latest value", async () => {
+	let Styled: any = function (this: any) {
+		this.color = "red";
+		this.gone = "1px";
+		let el = jsx("div", {
+			style: { color: use(this.color), top: use(this.gone), "--x": 1 },
+		});
+		this.color = "blue";
+		this.gone = undefined;
+		return el;
+	};
+
+	let r = await serverRender(Styled);
+	check("style attribute").assertEq(
+		r.body.includes('style="color: blue; --x: 1;"'),
+		true
 	);
 });

@@ -1,4 +1,4 @@
-import { NO_CHANGE, WEAKMAP } from "../consts";
+import { MAP, NO_CHANGE, WEAKMAP } from "../consts";
 import { currentComponentCx, CxListener, withCx } from "../cx";
 import { ComponentContext } from "../jsx/definitions";
 import { ObjectProp } from "../utils";
@@ -78,6 +78,22 @@ let followPath = (obj: any, path: ReadonlyArray<StateStep>): any =>
 		: obj[unwrapStep(path[0])];
 
 let newPtr = (ptr: InternalPointer<any>) => new Pointer<any>(ptr);
+export let usestrPtr = (
+	template: TemplateStringsArray,
+	params: any[]
+): Pointer<string> =>
+	newPtr({
+		_type: PointerType.Zipped,
+		_ptrs: params.filter((x) => x instanceof Pointer),
+	}).map((vals) => {
+		let i = 0;
+		return template
+			.flatMap((str, j) => [
+				str,
+				params[j] instanceof Pointer ? vals[i++] : params[j],
+			])
+			.join("");
+	});
 
 export let initializeStep = (
 	map: UseTrapMap,
@@ -196,7 +212,7 @@ export class Pointer<T> {
 			internal._ptrs.forEach((x) => x._listenDep(this._weak));
 		}
 
-		if ((this._cx = currentComponentCx)) this.constrain(currentComponentCx);
+		this._cx = currentComponentCx;
 	}
 
 	get value(): T {
@@ -249,8 +265,13 @@ export class Pointer<T> {
 	_listenDep(ptr: WeakRef<Pointer<any>>, i?: number): void {
 		this.d = { _value: ptr, _index: i, _next: this.d };
 	}
-	listen(func: PointerListener<T>) {
+	// @internal
+	_listen(func: PointerListener<T>) {
 		this._listeners.push([func, currentComponentCx]);
+	}
+	listen(func: PointerListener<T>) {
+		if (this._cx) this.constrain(this._cx);
+		this._listen(func);
 	}
 
 	zip<Ptrs extends ReadonlyArray<Pointer<any>>>(
@@ -307,9 +328,21 @@ export class Pointer<T> {
 	}
 	mapEach<U, R>(
 		this: Pointer<ArrayLike<U>>,
-		func: (val: U, i: number) => R
+		func: (val: U) => R
 	): Pointer<R[]> {
-		return this.map((x) => Array.from(x).map(func));
+		let cache: Map<U, R> = MAP();
+		return this.map((x) => {
+			let next: typeof cache = MAP();
+			let ret = Array.from(x, (val) => {
+				// dont cache repeated vals, since i.e. they cannot share nodes
+				if (next.has(val)) return func(val);
+				let mapped = cache.has(val) ? cache.get(val)! : func(val);
+				next.set(val, mapped);
+				return mapped;
+			});
+			cache = next;
+			return ret;
+		});
 	}
 
 	mapAsync<U>(func: (val: T) => Promise<U>): MapAsyncPointer<U> {
@@ -376,7 +409,7 @@ export let maybeListen = <T>(
 		pointer?.();
 		val
 			.constrain(constrain)
-			.listen((val) => old !== val && (func(val), (old = val)));
+			._listen((val) => old !== val && (func(val), (old = val)));
 	}
 	func(unwrapValue(val));
 };

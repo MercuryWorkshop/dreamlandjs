@@ -5,7 +5,6 @@ import { computeBundleSize, formatKb } from "./compression.ts";
 
 export interface FrameworkSize {
 	bundle: string;
-	gzip: string;
 	brotli: string;
 }
 export interface FrameworkInfo {
@@ -14,10 +13,9 @@ export interface FrameworkInfo {
 }
 
 let sizeOf = async (path: string): Promise<FrameworkSize> => {
-	let { bundle, gzip, brotli } = await computeBundleSize(await readFile(path));
+	let { bundle, brotli } = await computeBundleSize(await readFile(path));
 	return {
 		bundle: formatKb(bundle),
-		gzip: formatKb(gzip),
 		brotli: formatKb(brotli),
 	};
 };
