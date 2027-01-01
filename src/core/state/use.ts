@@ -1,6 +1,10 @@
 import { MAP } from "../consts";
-import { initializeStep, InitializingPointer, Pointer } from "./pointers";
-import { createState, Stateful } from "./state";
+import {
+	initializeStep,
+	InitializingPointer,
+	Pointer,
+	usestrPtr,
+} from "./pointers";
 
 // epheremal strong reference allowing pointers to be recorded and then looked up later
 export type UseTrapElement = Pointer<any> | InitializingPointer;
@@ -19,33 +23,6 @@ let initializeSteps = (map: UseTrapMap, ...steps: any) => {
 	});
 };
 
-let usestr = (template: TemplateStringsArray, params: any[]) => {
-	let state = createState({}) as Stateful<{ _string: string }>;
-	let flattened = [];
-
-	for (let i in template) {
-		flattened.push(template[i]);
-		if (params[i]) {
-			let val = params[i];
-
-			if (val instanceof Pointer) {
-				let i = flattened.length;
-				val.constrain(state).listen((val) => {
-					flattened[i] = val;
-					state._string = flattened.join("");
-				});
-				flattened.push(val.value);
-			} else {
-				flattened.push(val);
-			}
-		}
-	}
-
-	state._string = flattened.join("");
-
-	return use(state._string);
-};
-
 let useImpl = (
 	magicPtr: { [Symbol.toPrimitive]: () => symbol } | TemplateStringsArray,
 	...params: any[]
@@ -54,7 +31,7 @@ let useImpl = (
 
 	usestr: {
 		if (magicPtr instanceof Array && "raw" in magicPtr)
-			return usestr(magicPtr, initializeSteps(map, ...params));
+			return usestrPtr(magicPtr, initializeSteps(map, ...params));
 	}
 
 	let [init, ...rest] = initializeSteps(map, magicPtr, ...params);

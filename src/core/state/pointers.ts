@@ -78,6 +78,22 @@ let followPath = (obj: any, path: ReadonlyArray<StateStep>): any =>
 		: obj[unwrapStep(path[0])];
 
 let newPtr = (ptr: InternalPointer<any>) => new Pointer<any>(ptr);
+export let usestrPtr = (
+	template: TemplateStringsArray,
+	params: any[]
+): Pointer<string> =>
+	newPtr({
+		_type: PointerType.Zipped,
+		_ptrs: params.filter((x) => x instanceof Pointer),
+	}).map((vals) => {
+		let i = 0;
+		return template
+			.flatMap((str, j) => [
+				str,
+				params[j] instanceof Pointer ? vals[i++] : params[j],
+			])
+			.join("");
+	});
 
 export let initializeStep = (
 	map: UseTrapMap,
