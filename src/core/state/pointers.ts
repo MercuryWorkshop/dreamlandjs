@@ -212,7 +212,7 @@ export class Pointer<T> {
 			internal._ptrs.forEach((x) => x._listenDep(this._weak));
 		}
 
-		if ((this._cx = currentComponentCx)) this.constrain(currentComponentCx);
+		this._cx = currentComponentCx;
 	}
 
 	get value(): T {
@@ -265,8 +265,13 @@ export class Pointer<T> {
 	_listenDep(ptr: WeakRef<Pointer<any>>, i?: number): void {
 		this.d = { _value: ptr, _index: i, _next: this.d };
 	}
-	listen(func: PointerListener<T>) {
+	// @internal
+	_listen(func: PointerListener<T>) {
 		this._listeners.push([func, currentComponentCx]);
+	}
+	listen(func: PointerListener<T>) {
+		if (this._cx) this.constrain(this._cx);
+		this._listen(func);
 	}
 
 	zip<Ptrs extends ReadonlyArray<Pointer<any>>>(
@@ -392,7 +397,7 @@ export let maybeListen = <T>(
 		pointer?.();
 		val
 			.constrain(constrain)
-			.listen((val) => old !== val && (func(val), (old = val)));
+			._listen((val) => old !== val && (func(val), (old = val)));
 	}
 	func(unwrapValue(val));
 };

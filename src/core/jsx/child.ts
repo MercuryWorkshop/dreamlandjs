@@ -101,7 +101,7 @@ export let mapChild = (
 			_inner: mapChild(val, parent, ident, last),
 		};
 
-		child.constrain(ret._anchor).listen((v) => {
+		child.constrain(ret._anchor)._listen((v) => {
 			if (v === val || !ret._anchor.parentNode) return;
 			val = v;
 
