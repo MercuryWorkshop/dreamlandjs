@@ -358,20 +358,21 @@ export class Pointer<T> {
 		maybeListen(this, state, (x) => {
 			let id = ++run;
 			state._pending = true;
-			mapAsyncHook()(currentComponentCx, func(x))
-				.then((v) => {
+			mapAsyncHook()(currentComponentCx, func(x)).then(
+				(v) => {
 					if (id == run) {
 						state._val = v;
 						state._error = undefined;
 						state._pending = false;
 					}
-				})
-				.catch((e) => {
+				},
+				(e) => {
 					if (id == run) {
 						state._error = e;
 						state._pending = false;
 					}
-				});
+				}
+			);
 		});
 		return ret;
 	}

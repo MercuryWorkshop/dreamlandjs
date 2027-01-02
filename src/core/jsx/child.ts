@@ -105,6 +105,14 @@ export let mapChild = (
 			if (v === val || !ret._anchor.parentNode) return;
 			val = v;
 
+			// skip lis, arrays, etc on text-to-text
+			if (
+				ret._inner._type == ChildStateType.Text &&
+				(typeof val == "string" || typeof val == "number")
+			) {
+				return mapChild(v, parent, ident, ret._inner);
+			}
+
 			let old: DomNode[] = flattenChildRet(ret._inner); // since reused nodes are modified inplace
 			let current: DomNode[] = flattenChildRet(
 				(ret._inner = mapChild(v, parent, ident, ret._inner))

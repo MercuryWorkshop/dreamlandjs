@@ -255,6 +255,8 @@ ssrTest("a failed fetch fails the navigation and can be retried", async () => {
 		() => true
 	);
 	check("rejects without a layout").assertEq(threw, true);
+	// the page was still built, let its mapAsyncs settle while the dom is installed
+	await sleep(30);
 	t.state.fail = false;
 	await router.navigate("/docs/a");
 	check("retried page").assertEq(t.text("#a"), "a from server");
